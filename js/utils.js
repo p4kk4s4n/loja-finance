@@ -671,3 +671,59 @@ export function getCategoryAccentColor(category) {
   };
   return colors[k] || '#1a73e8';
 }
+
+
+export function formatCnpj(raw) {
+  const d = (raw ?? '').toString().replace(/\D/g, '').slice(0, 14);
+  if (!d) return '';
+  if (d.length <= 2) return d;
+  if (d.length <= 5) return `${d.slice(0, 2)}.${d.slice(2)}`;
+  if (d.length <= 8) return `${d.slice(0, 2)}.${d.slice(2, 5)}.${d.slice(5)}`;
+  if (d.length <= 12) return `${d.slice(0, 2)}.${d.slice(2, 5)}.${d.slice(5, 8)}/${d.slice(8)}`;
+  return `${d.slice(0, 2)}.${d.slice(2, 5)}.${d.slice(5, 8)}/${d.slice(8, 12)}-${d.slice(12)}`;
+}
+
+export function isValidCnpj(raw) {
+  const d = (raw ?? '').toString().replace(/\D/g, '');
+  if (d.length !== 14 || /^(\d)\1{13}$/.test(d)) return false;
+  const calcDigit = (base, weights) => {
+    let sum = 0;
+    for (let i = 0; i < weights.length; i++) {
+      sum += parseInt(base[i], 10) * weights[i];
+    }
+    const rem = sum % 11;
+    return rem < 2 ? 0 : 11 - rem;
+  };
+  const d1 = calcDigit(d, [5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2]);
+  const d2 = calcDigit(d, [6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2]);
+  return parseInt(d[12], 10) === d1 && parseInt(d[13], 10) === d2;
+}
+
+export function formatCpf(raw) {
+  const d = (raw ?? '').toString().replace(/\D/g, '').slice(0, 11);
+  if (!d) return '';
+  if (d.length <= 3) return d;
+  if (d.length <= 6) return `${d.slice(0, 3)}.${d.slice(3)}`;
+  if (d.length <= 9) return `${d.slice(0, 3)}.${d.slice(3, 6)}.${d.slice(6)}`;
+  return `${d.slice(0, 3)}.${d.slice(3, 6)}.${d.slice(6, 9)}-${d.slice(9)}`;
+}
+
+export function findOrphanedStoreNames({
+  businesses = [],
+  menuItems = [],
+  tallyDays = [],
+  rawSubmissions = [],
+  rawExpenses = []
+} = {}) {
+  const active = new Set((businesses || []).map((b) => (b?.name || '').toString().trim()).filter(Boolean));
+  const orphans = new Set();
+  const check = (val) => {
+    const s = (val || '').toString().trim();
+    if (s && !active.has(s)) orphans.add(s);
+  };
+  (menuItems || []).forEach((m) => check(m?.storeId));
+  (tallyDays || []).forEach((td) => check(td?.storeId || td?.store));
+  (rawSubmissions || []).forEach((s) => check(s?.store));
+  (rawExpenses || []).forEach((e) => check(e?.store));
+  return Array.from(orphans).sort((a, b) => a.localeCompare(b));
+}

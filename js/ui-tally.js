@@ -36,6 +36,7 @@ import {
 } from './db.js';
 import { closeCameraScanner, createWedgeScanner, openCameraScanner, playScanFeedback } from './scanner.js';
 import { renderBarcodeSvg } from './barcode-svg.js';
+import { bindOrderReceiptEvents, openOrderReceiptModal } from './order-receipt.js';
 
 const OFFLINE_QUEUE_KEY = 'loja_tally_offline_queue';
 const OPEN_ORDERS_CACHE_KEY = 'loja_open_orders_cache';
@@ -61,6 +62,8 @@ let eventsBound = false;
 let miscItemSeq = 0;
 let editingLineTarget = null;
 let switchTabCallback = null;
+let lastConfirmedOrder = null;
+let requestedLegacyStore = '';
 
 function isPt() {
   return state.currentLanguage === 'pt';
@@ -158,6 +161,7 @@ export function bindTallyEvents(switchTab) {
   switchTabCallback = switchTab;
   if (eventsBound) return;
   eventsBound = true;
+  bindOrderReceiptEvents();
 
   const storeSelect = document.getElementById('tally-store-select');
   storeSelect?.addEventListener('change', () => {
@@ -370,6 +374,25 @@ export function bindTallyEvents(switchTab) {
   });
 
   ordersContainer?.addEventListener('click', (e) => {
+    const recBtn = e.target.closest('[data-order-receipt]');
+    if (recBtn) {
+      const oid = recBtn.dataset.orderReceipt;
+      const storeId = getSelectedStoreId();
+      const order = getStoreOpenOrders(storeId).find((o) => o.id === oid);
+      if (order) {
+        const liveTable = document.querySelector(`[data-order-table="${oid}"]`)?.value ?? order.tableNumber;
+        openOrderReceiptModal({
+          storeName: storeId,
+          order: {
+            ...order,
+            tableNumber: liveTable,
+            date: getTodayISO(),
+            operator: stripRoleSuffix(state.currentUser?.name)
+          }
+        });
+      }
+      return;
+    }
     const confirmBtn = e.target.closest('[data-order-confirm]');
     if (confirmBtn) {
       confirmOpenOrder(confirmBtn.dataset.orderConfirm);
@@ -432,9 +455,41 @@ export function bindTallyEvents(switchTab) {
   document.getElementById('tally-offline-badge')?.addEventListener('click', () => syncOfflineTallyQueue(false));
   document.getElementById('btn-tally-go-settings')?.addEventListener('click', () => switchTabCallback?.('settings'));
 
-  // Retroactive History Add / Edit / Void / Log
+  // Retroactive History Add / Edit / Void / Log / Receipt
+  document.getElementById('btn-tally-open-last-receipt')?.addEventListener('click', () => {
+    if (lastConfirmedOrder) openOrderReceiptModal(lastConfirmedOrder);
+  });
+  document.getElementById('btn-tally-dismiss-last-receipt')?.addEventListener('click', () => {
+    const bar = document.getElementById('tally-last-receipt-bar');
+    if (bar) bar.style.display = 'none';
+  });
   document.getElementById('btn-tally-retro-add')?.addEventListener('click', handleRetroAddLine);
-  document.getElementById('tally-hist-lines-list')?.addEventListener('click', handleHistoryLineAction);
+  document.getElementById('tally-hist-lines-list')?.addEventListener('click', (e) => {
+    const recBtn = e.target.closest('[data-hist-receipt-line]');
+    if (recBtn) {
+      const targetId = recBtn.dataset.histReceiptLine;
+      const lines = state.activeTallyLines || [];
+      const clicked = lines.find((l) => l.id === targetId);
+      if (clicked) {
+        const groupLines = clicked.orderId
+          ? lines.filter((l) => l.orderId === clicked.orderId && !l.voided)
+          : [clicked];
+        openOrderReceiptModal({
+          storeName: getSelectedStoreId(),
+          order: {
+            id: clicked.orderId || clicked.id,
+            date: getHistoryDate(),
+            tableNumber: clicked.tableNumber || '',
+            payment: clicked.payment || '',
+            operator: stripRoleSuffix(clicked.userName || ''),
+            items: groupLines.map((l) => ({ name: l.name, price: l.price, qty: l.qty }))
+          }
+        });
+      }
+      return;
+    }
+    handleHistoryLineAction(e);
+  });
   document.getElementById('btn-tally-edit-log')?.addEventListener('click', openEditLogModal);
 
   const editModal = document.getElementById('tally-edit-line-modal');
@@ -471,9 +526,14 @@ export function refreshTallyStoreOptions() {
 
   const prev = select.value;
   const businesses = state.businesses || [];
-  select.innerHTML = businesses
-    .map((b) => `<option value="${escapeHtml(b.name)}">${escapeHtml(b.name)}</option>`)
-    .join('');
+  const legacyOpts =
+    requestedLegacyStore && !businesses.some((b) => (b.name || '').trim() === requestedLegacyStore)
+      ? [`<option value="${escapeHtml(requestedLegacyStore)}">${escapeHtml(requestedLegacyStore)} (${isPt() ? 'Antiga' : 'Legacy'})</option>`]
+      : [];
+  select.innerHTML = [
+    ...businesses.map((b) => `<option value="${escapeHtml(b.name)}">${escapeHtml(b.name)}</option>`),
+    ...legacyOpts
+  ].join('');
 
   const assigned = state.currentUser?.storeAssignment;
   if (assigned && assigned !== 'All Stores') {
@@ -481,7 +541,9 @@ export function refreshTallyStoreOptions() {
     select.disabled = true;
   } else {
     select.disabled = false;
-    if (prev && businesses.some((b) => b.name === prev)) {
+    if (requestedLegacyStore && select.value !== requestedLegacyStore) {
+      select.value = requestedLegacyStore;
+    } else if (prev && (businesses.some((b) => b.name === prev) || prev === requestedLegacyStore)) {
       select.value = prev;
     } else if (businesses.length > 0) {
       select.value = businesses[0].name;
@@ -559,11 +621,18 @@ export function refreshTallyUI() {
 }
 
 export function openTallyHistoryForDate(storeId, dateIso) {
+  const locked = state.currentUser?.storeAssignment && state.currentUser.storeAssignment !== 'All Stores';
+  const cleanStore = (storeId || '').toString().trim();
+  if (!locked && cleanStore && !(state.businesses || []).some((b) => (b.name || '').trim() === cleanStore)) {
+    requestedLegacyStore = cleanStore;
+  } else {
+    requestedLegacyStore = '';
+  }
   if (switchTabCallback) switchTabCallback('tally');
   const storeSelect = document.getElementById('tally-store-select');
-  const locked = state.currentUser?.storeAssignment && state.currentUser.storeAssignment !== 'All Stores';
-  if (!locked && storeSelect && storeId) {
-    storeSelect.value = storeId;
+  if (!locked && storeSelect && cleanStore) {
+    refreshTallyStoreOptions();
+    storeSelect.value = cleanStore;
   }
   const histDate = document.getElementById('tally-history-date');
   if (histDate && dateIso) histDate.value = dateIso;
@@ -945,9 +1014,14 @@ function renderOpenOrders() {
 
           <div style="display:flex; justify-content:space-between; align-items:center; gap:0.5rem; flex-wrap:wrap; border-top:1px solid var(--panel-border); padding-top:0.6rem;">
             <strong style="font-family:var(--font-display); font-size:1.18rem; color:var(--primary);">${formatCurrency(orderTotal)}</strong>
-            <button type="button" class="btn-submit" style="padding:0.5rem 0.95rem; font-size:0.88rem;" data-order-confirm="${escapeHtml(order.id)}" ${items.length === 0 ? 'disabled' : ''}>
-              <i class="fa-solid fa-check"></i> ${escapeHtml(confirmLabel)}
-            </button>
+            <div style="display:flex; gap:0.4rem; align-items:center;">
+              <button type="button" class="btn-secondary" style="padding:0.45rem 0.65rem; font-size:0.8rem;" data-order-receipt="${escapeHtml(order.id)}" ${items.length === 0 ? 'disabled' : ''} title="${escapeHtml(pt ? 'Cupom / Recibo' : 'Receipt')}">
+                <i class="fa-solid fa-receipt"></i>
+              </button>
+              <button type="button" class="btn-submit" style="padding:0.5rem 0.95rem; font-size:0.88rem;" data-order-confirm="${escapeHtml(order.id)}" ${items.length === 0 ? 'disabled' : ''}>
+                <i class="fa-solid fa-check"></i> ${escapeHtml(confirmLabel)}
+              </button>
+            </div>
           </div>
         </div>
       `;
@@ -1007,8 +1081,23 @@ async function confirmOpenOrder(orderId) {
   showLoadingScreen(isPt() ? 'Confirmando comanda...' : 'Confirming order...');
   try {
     await addTallyOrderToDb(orderPayload);
-    finishRemoval();
+    lastConfirmedOrder = {
+      storeName: storeId,
+      order: {
+        id: orderPayload.orderId,
+        date: orderPayload.date,
+        tableNumber,
+        payment: orderPayload.payment,
+        operator: stripRoleSuffix(state.currentUser?.name),
+        items: orderPayload.lines
+      }
+    };
+    const bar = document.getElementById('tally-last-receipt-bar');
+    const lbl = document.getElementById('tally-last-receipt-lbl');
     const label = tableNumber ? ` (${isPt() ? 'Mesa' : 'Table'} ${tableNumber})` : '';
+    if (lbl) lbl.textContent = isPt() ? `Pedido${label} confirmado!` : `Order${label} confirmed!`;
+    if (bar) bar.style.display = 'flex';
+    finishRemoval();
     showToast(isPt() ? `Pedido${label} confirmado!` : `Order${label} confirmed!`);
   } catch (err) {
     const msg = (err?.message || '').toLowerCase();
@@ -1207,9 +1296,14 @@ function renderHistoryView() {
         statusNote = `<span class="badge">${escapeHtml(isPt() ? 'Retroativo' : 'Retroactive')}</span>`;
       }
 
+      const receiptBtn = !isVoided
+        ? `<button type="button" class="btn-secondary" style="padding:0.28rem 0.55rem; font-size:0.75rem;" data-hist-receipt-line="${escapeHtml(line.id)}" title="${escapeHtml(isPt() ? 'Recibo / Cupom' : 'Receipt')}"><i class="fa-solid fa-receipt"></i></button>`
+        : '';
+
       const actionsHtml = canManagerEdit
         ? `
           <div style="display:flex; gap:0.4rem; flex-wrap:wrap;">
+            ${receiptBtn}
             <button type="button" class="btn-secondary" style="padding:0.28rem 0.6rem; font-size:0.75rem;" data-line-act="edit" data-line-id="${escapeHtml(line.id)}">
               <i class="fa-solid fa-pen"></i> ${escapeHtml(isPt() ? 'Qtd' : 'Qty')}
             </button>
@@ -1220,11 +1314,14 @@ function renderHistoryView() {
         `
         : canEmployeeUndo
           ? `
-            <button type="button" class="btn-danger-outline" data-line-act="void" data-line-id="${escapeHtml(line.id)}">
-              <i class="fa-solid fa-rotate-left"></i> ${escapeHtml(isPt() ? 'Desfazer' : 'Undo')}
-            </button>
+            <div style="display:flex; gap:0.4rem; flex-wrap:wrap;">
+              ${receiptBtn}
+              <button type="button" class="btn-danger-outline" data-line-act="void" data-line-id="${escapeHtml(line.id)}">
+                <i class="fa-solid fa-rotate-left"></i> ${escapeHtml(isPt() ? 'Desfazer' : 'Undo')}
+              </button>
+            </div>
           `
-          : '';
+          : receiptBtn;
 
       return `
         <div class="tally-line-row ${isVoided ? 'voided' : ''}">

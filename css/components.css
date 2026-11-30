@@ -1452,3 +1452,98 @@ dialog.menu-print-dialog {
   gap: 0.35rem;
   margin-top: 0.45rem;
 }
+
+/* v2.3.0 Thermal Order Receipt / Cupom & Quick Action Bar */
+.tally-last-receipt-bar {
+  margin-top: 0.75rem;
+  padding: 0.55rem 0.7rem;
+  border-radius: var(--radius-sm, 8px);
+  background: rgba(16, 185, 129, 0.1);
+  border: 1px solid rgba(16, 185, 129, 0.3);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+.oreceipt-preview-frame {
+  background: #f1f5f9;
+  border: 1px solid var(--panel-border, #cbd5e1);
+  border-radius: 10px;
+  padding: 0.85rem;
+  max-height: 50vh;
+  overflow: auto;
+  display: flex;
+  justify-content: center;
+}
+.oreceipt {
+  background: #ffffff;
+  color: #111827;
+  font-family: 'Courier New', Courier, monospace;
+  font-size: 12px;
+  line-height: 1.35;
+  padding: 12px 10px;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.08);
+  box-sizing: border-box;
+}
+.oreceipt--80mm {
+  width: 76mm;
+  max-width: 100%;
+}
+.oreceipt--58mm {
+  width: 54mm;
+  max-width: 100%;
+  font-size: 11px;
+}
+.oreceipt-head {
+  text-align: center;
+}
+.oreceipt-logo {
+  max-height: 36px;
+  width: auto;
+  object-fit: contain;
+  margin-bottom: 4px;
+}
+.oreceipt-store {
+  font-weight: 700;
+  font-size: 14px;
+  margin-bottom: 2px;
+}
+.oreceipt-title {
+  text-align: center;
+  font-weight: 700;
+  font-size: 12px;
+  margin-bottom: 4px;
+}
+.oreceipt-meta {
+  font-size: 11px;
+  color: #374151;
+}
+.oreceipt-meta-row,
+.oreceipt-item-calc,
+.oreceipt-total-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+}
+.oreceipt-divider {
+  border-top: 1px dashed #9ca3af;
+  margin: 6px 0;
+}
+.oreceipt-item {
+  margin-bottom: 4px;
+}
+.oreceipt-item-name {
+  font-weight: 700;
+  word-break: break-word;
+}
+.oreceipt-total-row {
+  font-size: 15px;
+  font-weight: 700;
+}
+.oreceipt-foot {
+  text-align: center;
+  font-size: 11px;
+  color: #4b5563;
+  margin-top: 4px;
+}

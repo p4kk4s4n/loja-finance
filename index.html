@@ -29,7 +29,7 @@
       <div class="brand">
         <div class="brand-icon"><i class="fa-solid fa-chart-line"></i></div>
         <div class="brand-name">Loja Finance</div>
-        <span id="header-version-pill" class="version-pill">v2.2.9</span>
+        <span id="header-version-pill" class="version-pill">v2.3.0</span>
       </div>
 
       <div class="user-info">
@@ -127,6 +127,20 @@
                 </div>
 
                 <div id="tally-open-orders-list" class="tally-open-orders-stack"></div>
+                <div id="tally-last-receipt-bar" class="tally-last-receipt-bar" style="display:none;">
+                  <div style="display:flex; align-items:center; gap:0.45rem;">
+                    <i class="fa-solid fa-circle-check" style="color:var(--success);"></i>
+                    <span id="tally-last-receipt-lbl" style="font-size:0.82rem; font-weight:600;">Pedido confirmado!</span>
+                  </div>
+                  <div style="display:flex; gap:0.4rem;">
+                    <button id="btn-tally-open-last-receipt" type="button" class="btn-secondary" style="padding:0.3rem 0.65rem; font-size:0.78rem;">
+                      <i class="fa-solid fa-receipt"></i> <span data-i18n="tally_receipt_send_btn">Imprimir / Enviar Recibo</span>
+                    </button>
+                    <button id="btn-tally-dismiss-last-receipt" type="button" class="btn-icon" aria-label="Close" style="padding:0.2rem 0.45rem;">
+                      <i class="fa-solid fa-xmark"></i>
+                    </button>
+                  </div>
+                </div>
               </div>
             </div>
           </div>
@@ -229,7 +243,7 @@
             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:1rem; flex-wrap:wrap; gap:0.5rem;">
               <h4 style="margin:0; font-family:var(--font-display); color:var(--text-secondary);">Register Settlement</h4>
               <div style="display:flex; gap:0.5rem; flex-wrap:wrap;">
-                <input type="file" id="daily-receipt-upload" accept="image/*" style="display:none;">
+                <input type="file" id="daily-receipt-upload" accept="image/*" style="display:none;" capture="environment">
                 <button type="button" class="btn-secondary" onclick="document.getElementById('daily-receipt-upload').click()">
                   <i class="fa-solid fa-camera"></i> <span id="lbl-upload-daily">Upload Z-Report</span>
                 </button>
@@ -676,6 +690,13 @@
                 <option value="en">English (US)</option>
               </select>
             </div>
+            <div class="form-group">
+              <label for="pref-upload-source" data-i18n="pref_upload_source">Origem de Fotos / Recibos</label>
+              <select id="pref-upload-source">
+                <option value="camera" selected data-i18n="pref_upload_camera">Câmera (Padrão)</option>
+                <option value="gallery" data-i18n="pref_upload_gallery">Galeria / Perguntar</option>
+              </select>
+            </div>
             <div class="form-grid-full" style="display:flex; justify-content:flex-end;">
               <button id="btn-save-prefs" type="button" class="btn-submit">
                 <i class="fa-solid fa-circle-check"></i> <span data-i18n="pref_btn_save">Save Preferences</span>
@@ -703,11 +724,11 @@
           <div class="calc-container" style="margin-bottom:1.25rem;">
             <div class="calc-row">
               <span data-i18n="upd_current">Installed Version:</span>
-              <strong id="upd-current-ver">v2.2.9</strong>
+              <strong id="upd-current-ver">v2.3.0</strong>
             </div>
             <div class="calc-row">
               <span data-i18n="upd_latest">Latest on GitHub:</span>
-              <strong id="upd-latest-ver">v2.2.9</strong>
+              <strong id="upd-latest-ver">v2.3.0</strong>
             </div>
             <div class="calc-row">
               <label class="toggle-switch" for="pref-auto-update">
@@ -1106,6 +1127,41 @@
           <button type="submit" class="btn-submit"><i class="fa-solid fa-plus"></i> <span data-i18n="tally_misc_add_btn">Adicionar</span></button>
         </div>
       </form>
+    </div>
+  </dialog>
+
+  <!-- Order Receipt / Cupom Modal -->
+  <dialog id="order-receipt-modal" class="app-dialog" style="max-width:460px;">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3><i class="fa-solid fa-receipt" style="color:var(--primary);"></i> <span data-i18n="oreceipt_modal_title">Cupom / Recibo do Pedido</span></h3>
+        <button id="btn-close-order-receipt" type="button" class="btn-icon" aria-label="Close"><i class="fa-solid fa-xmark"></i></button>
+      </div>
+      <div style="display:flex; gap:0.65rem; flex-wrap:wrap; margin:0.65rem 0; align-items:end;">
+        <div class="form-group" style="margin:0; flex:0 0 115px;">
+          <label for="order-receipt-width" style="font-size:0.78rem;">Largura</label>
+          <select id="order-receipt-width" style="padding:0.4rem 0.55rem; font-size:0.82rem;">
+            <option value="80mm">80mm</option>
+            <option value="58mm">58mm</option>
+          </select>
+        </div>
+        <div class="form-group" style="margin:0; flex:1; min-width:150px;">
+          <label for="order-receipt-cpf" style="font-size:0.78rem;">CPF na Nota (opcional)</label>
+          <input type="text" id="order-receipt-cpf" inputmode="numeric" placeholder="000.000.000-00" style="padding:0.4rem 0.6rem; font-size:0.82rem;">
+        </div>
+      </div>
+      <div id="order-receipt-preview" class="oreceipt-preview-frame"></div>
+      <div style="display:flex; gap:0.5rem; flex-wrap:wrap; justify-content:flex-end; margin-top:0.85rem;">
+        <button id="btn-order-receipt-png" type="button" class="btn-secondary">
+          <i class="fa-solid fa-image"></i> <span>PNG</span>
+        </button>
+        <button id="btn-order-receipt-whatsapp" type="button" class="btn-secondary" style="color:#16a34a; border-color:rgba(22,163,74,0.35);">
+          <i class="fa-brands fa-whatsapp"></i> <span>WhatsApp</span>
+        </button>
+        <button id="btn-order-receipt-print" type="button" class="btn-submit">
+          <i class="fa-solid fa-print"></i> <span data-i18n="oreceipt_btn_print">Imprimir / PDF</span>
+        </button>
+      </div>
     </div>
   </dialog>
 

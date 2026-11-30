@@ -5,9 +5,12 @@ import {
   compressLogoImage,
   computePartnerEquityValidation,
   escapeHtml,
+  findOrphanedStoreNames,
+  formatCnpj,
   formatCurrency,
   formatMemberNameWithRole,
   hideLoadingScreen,
+  isValidCnpj,
   normalizeBarcode,
   normalizeUserRole,
   parseFlexibleNumber,
@@ -53,6 +56,7 @@ import {
   bulkAssignBarcodesInDb,
   copyMenuItemsToStoreInDb,
   fetchStoreBrandingFromDb,
+  migrateStoreNameInDb,
   saveBusinessesToDb,
   saveCategoriesToDb,
   saveIntegrationConfigToDb,
@@ -204,10 +208,35 @@ export function bindSettingsEvents(onPrefsOrDashboardRefresh) {
   document.getElementById('btn-banner-update')?.addEventListener('click', applyAppUpdate);
 
   // UI Preferences
-  ['pref-theme', 'pref-palette', 'pref-fontsize', 'pref-lang'].forEach((id) => {
+  ['pref-theme', 'pref-palette', 'pref-fontsize', 'pref-lang', 'pref-upload-source'].forEach((id) => {
     document.getElementById(id)?.addEventListener('change', () => applyPreferencesFromForm(onPrefsOrDashboardRefresh));
   });
   document.getElementById('btn-save-prefs')?.addEventListener('click', savePreferences);
+
+  // Orphaned store data recovery
+  document.getElementById('settings-businesses-container')?.addEventListener('click', async (e) => {
+    const migBtn = e.target.closest('#btn-migrate-old-store');
+    if (!migBtn) return;
+    const oldStore = document.getElementById('migrate-old-store')?.value?.trim() || '';
+    const newStore = document.getElementById('migrate-new-store')?.value?.trim() || '';
+    if (!oldStore || !newStore || oldStore === newStore) return;
+    showLoadingScreen(state.currentLanguage === 'pt' ? `Migrando ${oldStore} → ${newStore}...` : `Migrating ${oldStore} → ${newStore}...`);
+    try {
+      const res = await migrateStoreNameInDb(oldStore, newStore);
+      renderSettingsBusinesses();
+      populateStoreDropdowns();
+      onPrefsOrDashboardRefresh?.();
+      showToast(
+        state.currentLanguage === 'pt'
+          ? `Dados de "${oldStore}" migrados para "${newStore}" (${res.migratedCount} ops).`
+          : `Migrated "${oldStore}" into "${newStore}" (${res.migratedCount} ops).`
+      );
+    } catch (err) {
+      showToast('Migration error: ' + err.message, true);
+    } finally {
+      hideLoadingScreen();
+    }
+  });
 
   // Store Item Catalog (Socio + Admin)
   document.getElementById('catalog-store-select')?.addEventListener('change', () => {
@@ -359,37 +388,110 @@ export function populateCatalogStoreDropdowns() {
 export function renderSettingsBusinesses() {
   const container = document.getElementById('settings-businesses-container');
   if (!container) return;
-  container.innerHTML = state.businesses
+  const pt = state.currentLanguage === 'pt';
+  const bizHtml = state.businesses
     .map(
       (biz, idx) => `
       <div class="calc-row" style="flex-direction:column; align-items:stretch; gap:0.65rem;">
-        <div style="display:flex; justify-content:space-between; gap:0.5rem;">
-          <input type="text" id="set-biz-name-${idx}" value="${escapeHtml(biz.name)}" placeholder="Business Name" style="flex:1;">
+        <div style="display:flex; justify-content:space-between; gap:0.5rem; flex-wrap:wrap;">
+          <input type="text" id="set-biz-name-${idx}" data-orig-name="${escapeHtml(biz.name)}" value="${escapeHtml(biz.name)}" placeholder="Business Name" style="flex:1; min-width:160px;">
+          <input type="text" id="set-biz-cnpj-${idx}" value="${escapeHtml(formatCnpj(biz.cnpj || ''))}" placeholder="CNPJ (00.000.000/0001-00)" style="width:190px;">
           <button type="button" data-remove-biz="${idx}" class="btn-danger-outline"><i class="fa-solid fa-trash"></i> ${escapeHtml(t('btn_remove'))}</button>
+        </div>
+        <div class="form-grid" style="gap:0.5rem;">
+          <input type="text" id="set-biz-legal-${idx}" value="${escapeHtml(biz.legalName || '')}" placeholder="${escapeHtml(pt ? 'Razão Social (para Cupom)' : 'Legal Name')}">
+          <input type="text" id="set-biz-ie-${idx}" value="${escapeHtml(biz.ie || '')}" placeholder="${escapeHtml(pt ? 'Inscrição Estadual (opcional)' : 'State Reg. / IE (optional)')}">
+          <input type="text" id="set-biz-addr-${idx}" value="${escapeHtml(biz.address || '')}" placeholder="${escapeHtml(pt ? 'Endereço completo (para Cupom)' : 'Full Address')}">
+          <input type="text" id="set-biz-phone-${idx}" value="${escapeHtml(biz.phone || '')}" placeholder="${escapeHtml(pt ? 'Telefone / WhatsApp' : 'Phone / WhatsApp')}">
         </div>
         <input type="text" id="set-biz-streams-${idx}" value="${escapeHtml(biz.streams)}" placeholder="Comma separated streams: Stone, Rede, PIX">
       </div>
     `
     )
     .join('');
+
+  const orphans = findOrphanedStoreNames({
+    businesses: state.businesses,
+    menuItems: state.menuItems,
+    tallyDays: state.tallyDays,
+    rawSubmissions: state.rawSubmissions,
+    rawExpenses: state.rawExpenses
+  });
+  const orphanHtml =
+    orphans.length > 0 && state.businesses.length > 0
+      ? `
+      <div class="calc-row" style="flex-direction:column; align-items:stretch; gap:0.5rem; margin-top:0.75rem; background:rgba(245,158,11,0.08); border-color:rgba(245,158,11,0.35);">
+        <strong style="font-size:0.86rem; color:var(--warning);"><i class="fa-solid fa-triangle-exclamation"></i> ${escapeHtml(
+          pt ? 'Dados de loja antiga detectados' : 'Legacy store data detected'
+        )}</strong>
+        <p style="font-size:0.8rem; color:var(--text-secondary); margin:0;">${escapeHtml(
+          pt
+            ? 'Migre produtos, histórico e lançamentos de um nome antigo para uma loja atual em 1 clique:'
+            : 'Migrate products, history and sales from an old store name to a current store in 1 click:'
+        )}</p>
+        <div style="display:flex; gap:0.5rem; flex-wrap:wrap; align-items:center;">
+          <select id="migrate-old-store" style="flex:1; min-width:130px;">${orphans
+            .map((o) => `<option value="${escapeHtml(o)}">${escapeHtml(o)}</option>`)
+            .join('')}</select>
+          <span style="font-weight:700;">→</span>
+          <select id="migrate-new-store" style="flex:1; min-width:130px;">${state.businesses
+            .map((b) => `<option value="${escapeHtml(b.name)}">${escapeHtml(b.name)}</option>`)
+            .join('')}</select>
+          <button id="btn-migrate-old-store" type="button" class="btn-secondary" style="white-space:nowrap;">
+            <i class="fa-solid fa-right-left"></i> ${escapeHtml(pt ? 'Migrar Dados' : 'Migrate Data')}
+          </button>
+        </div>
+      </div>
+    `
+      : '';
+
+  container.innerHTML = bizHtml + orphanHtml;
 }
 
 async function saveBusinessesData() {
   if (normalizeUserRole(state.currentUser?.role) !== 'admin') return;
   showLoadingScreen(state.currentLanguage === 'pt' ? 'Salvando Empresas...' : 'Saving Businesses...');
   const newBiz = [];
-  state.businesses.forEach((_, idx) => {
-    const n = document.getElementById(`set-biz-name-${idx}`)?.value.trim();
+  const renames = [];
+  let invalidCnpjWarned = false;
+
+  state.businesses.forEach((prev, idx) => {
+    const nameEl = document.getElementById(`set-biz-name-${idx}`);
+    const n = nameEl?.value.trim();
+    const origName = (nameEl?.dataset.origName || prev.name || '').trim();
     const s = document.getElementById(`set-biz-streams-${idx}`)?.value.trim() || '';
-    if (n) newBiz.push({ name: n, streams: s });
+    const rawCnpj = document.getElementById(`set-biz-cnpj-${idx}`)?.value.trim() || '';
+    const cnpj = formatCnpj(rawCnpj);
+    if (rawCnpj && !isValidCnpj(rawCnpj)) invalidCnpjWarned = true;
+    const legalName = document.getElementById(`set-biz-legal-${idx}`)?.value.trim() || '';
+    const ie = document.getElementById(`set-biz-ie-${idx}`)?.value.trim() || '';
+    const address = document.getElementById(`set-biz-addr-${idx}`)?.value.trim() || '';
+    const phone = document.getElementById(`set-biz-phone-${idx}`)?.value.trim() || '';
+    if (n) {
+      newBiz.push({ name: n, streams: s, cnpj, legalName, ie, address, phone });
+      if (origName && origName !== n) renames.push([origName, n]);
+    }
   });
 
   try {
+    for (const [oldName, newName] of renames) {
+      await migrateStoreNameInDb(oldName, newName);
+    }
     await saveBusinessesToDb(newBiz);
     state.businesses = newBiz;
+    renderSettingsBusinesses();
     populateStoreDropdowns();
     renderSettingsRoster();
-    showToast(state.currentLanguage === 'pt' ? 'Empresas atualizadas!' : 'Businesses updated!');
+    if (invalidCnpjWarned) {
+      showToast(
+        state.currentLanguage === 'pt'
+          ? 'Empresas salvas (atenção: CNPJ com dígitos inválidos).'
+          : 'Businesses saved (warning: invalid CNPJ digits).',
+        true
+      );
+    } else {
+      showToast(state.currentLanguage === 'pt' ? 'Empresas atualizadas!' : 'Businesses updated!');
+    }
   } catch (err) {
     showToast('Error saving businesses: ' + err.message, true);
   } finally {
@@ -815,8 +917,33 @@ async function saveIntegrations() {
   }
 }
 
+export function getUploadSourcePref() {
+  try {
+    const raw = localStorage.getItem('loja_finance_prefs');
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed?.uploadSource === 'gallery') return 'gallery';
+    }
+  } catch (_) {}
+  return 'camera';
+}
+
+export function applyUploadCapturePreference(source = null) {
+  const mode = source || document.getElementById('pref-upload-source')?.value || getUploadSourcePref();
+  const useCam = mode !== 'gallery';
+  const inputs = [
+    document.getElementById('daily-receipt-upload'),
+    document.getElementById('expense-receipt-upload'),
+    ...Array.from(document.querySelectorAll('.dynamic-stream-file'))
+  ].filter(Boolean);
+  inputs.forEach((el) => {
+    if (useCam) el.setAttribute('capture', 'environment');
+    else el.removeAttribute('capture');
+  });
+}
+
 export function loadPreferences(onAfterApply) {
-  let prefs = { theme: 'light', palette: 'workspace', fontSize: '100', lang: 'pt' };
+  let prefs = { theme: 'light', palette: 'workspace', fontSize: '100', lang: 'pt', uploadSource: 'camera' };
   try {
     const raw = localStorage.getItem('loja_finance_prefs');
     if (raw) prefs = { ...prefs, ...JSON.parse(raw) };
@@ -830,8 +957,10 @@ export function loadPreferences(onAfterApply) {
   setVal('pref-palette', prefs.palette);
   setVal('pref-fontsize', prefs.fontSize);
   setVal('pref-lang', prefs.lang);
+  setVal('pref-upload-source', prefs.uploadSource || 'camera');
 
   applyPreferences(prefs.theme, prefs.palette, prefs.fontSize, prefs.lang, onAfterApply);
+  applyUploadCapturePreference(prefs.uploadSource || 'camera');
 }
 
 function applyPreferencesFromForm(onAfterApply) {
@@ -839,6 +968,13 @@ function applyPreferencesFromForm(onAfterApply) {
   const palette = document.getElementById('pref-palette').value;
   const fontSize = document.getElementById('pref-fontsize').value;
   const lang = document.getElementById('pref-lang').value;
+  const uploadSource = document.getElementById('pref-upload-source')?.value || 'camera';
+  try {
+    const raw = localStorage.getItem('loja_finance_prefs');
+    const prev = raw ? JSON.parse(raw) : {};
+    localStorage.setItem('loja_finance_prefs', JSON.stringify({ ...prev, uploadSource }));
+  } catch (_) {}
+  applyUploadCapturePreference(uploadSource);
   applyPreferences(theme, palette, fontSize, lang, onAfterApply);
 }
 
@@ -870,9 +1006,11 @@ function savePreferences() {
     theme: document.getElementById('pref-theme').value,
     palette: document.getElementById('pref-palette').value,
     fontSize: document.getElementById('pref-fontsize').value,
-    lang: document.getElementById('pref-lang').value
+    lang: document.getElementById('pref-lang').value,
+    uploadSource: document.getElementById('pref-upload-source')?.value || 'camera'
   };
   localStorage.setItem('loja_finance_prefs', JSON.stringify(prefs));
+  applyUploadCapturePreference(prefs.uploadSource);
   showToast(t('toast_saved'));
 }
 

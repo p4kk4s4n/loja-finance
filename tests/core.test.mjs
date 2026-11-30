@@ -19,7 +19,10 @@ import {
   createOpenOrder,
   addItemToOpenOrders,
   removeOpenOrderById,
-  computeOpenOrderTotal
+  computeOpenOrderTotal,
+  formatCnpj,
+  isValidCnpj,
+  findOrphanedStoreNames
 } from '../js/utils.js';
 import { isNewerVersion, detectGithubRepoFromUrl } from '../js/updater.js';
 import {
@@ -326,4 +329,16 @@ test('createOpenOrder, addItemToOpenOrders, removeOpenOrderById manage concurren
   assert.equal(afterRemove.orders.length, 1);
   assert.equal(afterRemove.orders[0].tableNumber, 'Mesa 7');
   assert.equal(afterRemove.nextActiveOrderId, secondEmpty.id);
+});
+
+test('formatCnpj, isValidCnpj, and findOrphanedStoreNames validate CNPJ and detect legacy stores', () => {
+  assert.equal(formatCnpj('11222333000181'), '11.222.333/0001-81');
+  assert.equal(isValidCnpj('11.222.333/0001-81'), true);
+  assert.equal(isValidCnpj('11.222.333/0001-82'), false);
+  const orphans = findOrphanedStoreNames({
+    businesses: [{ name: 'SL Utilidades' }],
+    menuItems: [{ storeId: 'Sua Loja' }, { storeId: 'SL Utilidades' }],
+    tallyDays: [{ storeId: 'Sua Loja', date: '2026-11-28' }]
+  });
+  assert.deepEqual(orphans, ['Sua Loja']);
 });

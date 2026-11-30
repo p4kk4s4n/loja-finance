@@ -3,7 +3,7 @@ import { state } from './state.js';
 import { showToast } from './utils.js';
 
 const AUTO_UPDATE_KEY = 'loja_auto_update';
-const INSTALLED_VERSION_FALLBACK = '2.2.9';
+const INSTALLED_VERSION_FALLBACK = '2.3.0';
 
 let swRegistration = null;
 let installedVersion = INSTALLED_VERSION_FALLBACK;

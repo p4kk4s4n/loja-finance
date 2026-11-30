@@ -17,6 +17,7 @@ import {
 import { t } from './i18n.js';
 import { analyzeMachineReceiptWithAI, analyzeZReportWithAI, hasGeminiApiKey } from './ai-ocr.js';
 import { saveSubmissionToDb } from './db.js';
+import { getUploadSourcePref } from './ui-settings.js';
 
 export function bindSalesEvents(onSavedSwitchToDashboard) {
   const storeSelect = document.getElementById('store-select');
@@ -131,7 +132,7 @@ export function renderDynamicStreams(storeName) {
         <div class="form-group">
           <label>${escapeHtml(stream)} Receipt Photo</label>
           <div class="photo-upload-container" id="stream-box-${safeId}">
-            <input type="file" id="stream-file-${safeId}" data-safe-id="${safeId}" data-stream-name="${escapeHtml(stream)}" accept="image/*">
+            <input type="file" id="stream-file-${safeId}" class="dynamic-stream-file" data-safe-id="${safeId}" data-stream-name="${escapeHtml(stream)}" accept="image/*" ${getUploadSourcePref() === 'camera' ? 'capture="environment"' : ''}>
             <div class="upload-placeholder" id="stream-placeholder-${safeId}">
               <i class="fa-solid fa-camera upload-icon"></i>
               <div class="upload-text">Tap to Take Photo or Upload</div>

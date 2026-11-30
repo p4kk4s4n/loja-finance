@@ -856,3 +856,144 @@ export async function fetchTallyEditsFromDb(storeId, dateIso) {
   list.sort((a, b) => (b.at || '').localeCompare(a.at || ''));
   return list;
 }
+
+
+async function commitOpsInChunks(db, ops) {
+  let count = 0;
+  for (let i = 0; i < ops.length; i += 400) {
+    const chunk = ops.slice(i, i + 400);
+    const batch = writeBatch(db);
+    chunk.forEach((fn) => fn(batch));
+    await batch.commit();
+    count += chunk.length;
+  }
+  return count;
+}
+
+export async function migrateStoreNameInDb(oldName, newName) {
+  const from = (oldName || '').toString().trim();
+  const to = (newName || '').toString().trim();
+  if (!from || !to || from === to) return { migratedCount: 0 };
+
+  const { db } = await initFirebase();
+  const ops = [];
+  const nowIso = new Date().toISOString();
+
+  // 1. menuItems (storeId)
+  const menuSnap = await getDocs(query(collection(db, 'menuItems'), where('storeId', '==', from)));
+  menuSnap.docs.forEach((d) => {
+    ops.push((b) => b.update(d.ref, { storeId: to, updatedAt: nowIso }));
+  });
+
+  // 2. dailySubmissions (store)
+  const subSnap = await getDocs(query(collection(db, 'dailySubmissions'), where('store', '==', from)));
+  subSnap.docs.forEach((d) => {
+    ops.push((b) => b.update(d.ref, { store: to }));
+  });
+
+  // 3. expenses (store)
+  const expSnap = await getDocs(query(collection(db, 'expenses'), where('store', '==', from)));
+  expSnap.docs.forEach((d) => {
+    ops.push((b) => b.update(d.ref, { store: to }));
+  });
+
+  // 4. tallyEdits (storeId + dayId)
+  const editsSnap = await getDocs(query(collection(db, 'tallyEdits'), where('storeId', '==', from)));
+  editsSnap.docs.forEach((d) => {
+    const data = d.data();
+    const nextDayId = data.date ? makeTallyDayId(to, data.date) : data.dayId || '';
+    ops.push((b) => b.update(d.ref, { storeId: to, dayId: nextDayId }));
+  });
+
+  // 5. teamMembers (storeAssignment + equity key rename)
+  const teamSnap = await getDocs(collection(db, 'teamMembers'));
+  teamSnap.docs.forEach((d) => {
+    const data = d.data();
+    const nextAssign = (data.storeAssignment || '').trim() === from ? to : data.storeAssignment;
+    let equityChanged = false;
+    const nextEquity = { ...(data.equity || {}) };
+    if (Object.prototype.hasOwnProperty.call(nextEquity, from)) {
+      nextEquity[to] = round2((Number(nextEquity[to]) || 0) + (Number(nextEquity[from]) || 0));
+      delete nextEquity[from];
+      equityChanged = true;
+    }
+    if (nextAssign !== data.storeAssignment || equityChanged) {
+      ops.push((b) => b.update(d.ref, { storeAssignment: nextAssign || 'All Stores', equity: nextEquity }));
+    }
+  });
+
+  // 6. config/branding_<store>
+  const oldBrandRef = doc(db, 'config', makeStoreBrandingDocId(from));
+  const newBrandRef = doc(db, 'config', makeStoreBrandingDocId(to));
+  const [oldBrandSnap, newBrandSnap] = await Promise.all([getDoc(oldBrandRef), getDoc(newBrandRef)]);
+  if (oldBrandSnap.exists()) {
+    const ob = oldBrandSnap.data();
+    const nb = newBrandSnap.exists() ? newBrandSnap.data() : {};
+    ops.push((b) =>
+      b.set(
+        newBrandRef,
+        {
+          storeId: to,
+          logoDataUrl: nb.logoDataUrl || ob.logoDataUrl || '',
+          menuSubtitle: nb.menuSubtitle || ob.menuSubtitle || '',
+          updatedAt: nowIso
+        },
+        { merge: true }
+      )
+    );
+    ops.push((b) => b.delete(oldBrandRef));
+  }
+
+  // 7. config/openOrders_<store>
+  const oldOpenRef = doc(db, 'config', makeOpenOrdersDocId(from));
+  const newOpenRef = doc(db, 'config', makeOpenOrdersDocId(to));
+  const [oldOpenSnap, newOpenSnap] = await Promise.all([getDoc(oldOpenRef), getDoc(newOpenRef)]);
+  if (oldOpenSnap.exists()) {
+    const oldOrders = Array.isArray(oldOpenSnap.data().orders) ? oldOpenSnap.data().orders : [];
+    const newOrders = newOpenSnap.exists() && Array.isArray(newOpenSnap.data().orders) ? newOpenSnap.data().orders : [];
+    const merged = [...newOrders];
+    const seenIds = new Set(merged.map((o) => o.id));
+    oldOrders.forEach((o) => {
+      if (o && !seenIds.has(o.id)) merged.push(o);
+    });
+    ops.push((b) => b.set(newOpenRef, { storeId: to, orders: merged, updatedAt: nowIso }, { merge: true }));
+    ops.push((b) => b.delete(oldOpenRef));
+  }
+
+  // 8. tallyDays + lines subcollections
+  const tdSnap = await getDocs(query(collection(db, 'tallyDays'), where('storeId', '==', from)));
+  for (const tdDoc of tdSnap.docs) {
+    const td = tdDoc.data();
+    const dateIso = (td.date || '').trim();
+    if (!dateIso) continue;
+    const newDayId = makeTallyDayId(to, dateIso);
+    const newDayRef = doc(db, 'tallyDays', newDayId);
+
+    const oldLinesSnap = await getDocs(collection(db, 'tallyDays', tdDoc.id, 'lines'));
+    oldLinesSnap.docs.forEach((ln) => {
+      const targetLineRef = doc(db, 'tallyDays', newDayId, 'lines', ln.id);
+      ops.push((b) => b.set(targetLineRef, ln.data(), { merge: true }));
+      ops.push((b) => b.delete(ln.ref));
+    });
+
+    ops.push((b) =>
+      b.set(
+        newDayRef,
+        {
+          storeId: to,
+          date: dateIso,
+          total: increment(round2(Number(td.total) || 0)),
+          itemCount: increment(Math.round(Number(td.itemCount) || 0)),
+          orderCount: increment(Math.round(Number(td.orderCount) || 0)),
+          cardPixTotal: increment(round2(Number(td.cardPixTotal) || 0)),
+          updatedAt: nowIso
+        },
+        { merge: true }
+      )
+    );
+    ops.push((b) => b.delete(tdDoc.ref));
+  }
+
+  const migratedCount = await commitOpsInChunks(db, ops);
+  return { migratedCount };
+}
