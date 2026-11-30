@@ -8,7 +8,8 @@ import {
   hideLoadingScreen,
   parseFlexibleNumber,
   showLoadingScreen,
-  showToast
+  showToast,
+  stripRoleSuffix
 } from './utils.js';
 import { getCategoryTranslation, t } from './i18n.js';
 import { analyzeReceiptWithAI } from './ai-ocr.js';
@@ -27,6 +28,12 @@ export function bindExpenseEvents(onSavedSwitchToDashboard) {
 
   linesContainer?.addEventListener('input', (e) => {
     if (e.target.classList.contains('exp-line-amt')) calculateExpenseTotal();
+  });
+
+  linesContainer?.addEventListener('change', (e) => {
+    if (e.target.classList.contains('exp-line-cat')) {
+      syncSalaryRowVisibility(e.target.closest('.expense-line'));
+    }
   });
 
   linesContainer?.addEventListener('click', (e) => {
@@ -56,7 +63,36 @@ export function bindExpenseEvents(onSavedSwitchToDashboard) {
   form?.addEventListener('submit', (e) => handleExpenseSubmit(e, onSavedSwitchToDashboard));
 }
 
+function isSalaryCategory(cat) {
+  return /salar/i.test((cat || '').toString().trim());
+}
+
+export function refreshExpenseEmployeeSuggestions() {
+  const dl = document.getElementById('expense-employee-suggestions');
+  if (!dl) return;
+  const names = Array.from(
+    new Set((state.teamRoster || []).map((m) => stripRoleSuffix(m?.name)).filter(Boolean))
+  ).sort((a, b) => a.localeCompare(b));
+  dl.innerHTML = names.map((n) => `<option value="${escapeHtml(n)}"></option>`).join('');
+}
+
+function syncSalaryRowVisibility(row) {
+  if (!row) return;
+  const masterVal = document.getElementById('expense-master-category')?.value || 'Itemized';
+  const effCat = masterVal === 'Itemized' ? row.querySelector('.exp-line-cat')?.value || '' : masterVal;
+  const empEl = row.querySelector('.exp-line-employee');
+  if (!empEl) return;
+  if (isSalaryCategory(effCat)) {
+    empEl.style.display = 'inline-block';
+    empEl.setAttribute('required', 'true');
+  } else {
+    empEl.style.display = 'none';
+    empEl.removeAttribute('required');
+  }
+}
+
 export function populateMasterCategoryDropdown() {
+  refreshExpenseEmployeeSuggestions();
   const masterSelect = document.getElementById('expense-master-category');
   if (!masterSelect) return;
 
@@ -85,16 +121,19 @@ export function toggleItemizedMode() {
       select.removeAttribute('required');
       select.value = masterVal;
     }
+    syncSalaryRowVisibility(select.closest('.expense-line'));
   });
 }
 
 export function renderExpenseLines() {
+  refreshExpenseEmployeeSuggestions();
   const container = document.getElementById('expense-lines-container');
   if (container && container.children.length === 0) addExpenseLine();
   calculateExpenseTotal();
 }
 
-export function addExpenseLine(category = '', amount = '', description = '') {
+export function addExpenseLine(category = '', amount = '', description = '', employeeName = '') {
+  refreshExpenseEmployeeSuggestions();
   const container = document.getElementById('expense-lines-container');
   if (!container) return;
 
@@ -102,6 +141,7 @@ export function addExpenseLine(category = '', amount = '', description = '') {
   div.className = 'expense-line';
   const cats = state.globalExpenseCategories;
   const placeholderText = t('exp_category_placeholder', 'Category');
+  const pt = state.currentLanguage === 'pt';
 
   let catOptions = `<option value="" disabled ${!category ? 'selected' : ''}>${escapeHtml(placeholderText)}</option>`;
   for (const cat of cats) {
@@ -111,11 +151,16 @@ export function addExpenseLine(category = '', amount = '', description = '') {
 
   div.innerHTML = `
     <select class="exp-line-cat" required>${catOptions}</select>
+    <input type="text" class="exp-line-employee" list="expense-employee-suggestions" placeholder="${escapeHtml(
+      pt ? 'Funcionário...' : 'Employee...'
+    )}" value="${escapeHtml(employeeName)}" style="display:none;">
     <div class="currency-field exp-line-amt-wrap">
       <span class="currency-prefix">R$</span>
       <input type="text" inputmode="decimal" class="exp-line-amt" placeholder="0,00" value="${escapeHtml(amount)}" required>
     </div>
-    <input type="text" class="exp-line-desc" placeholder="Description..." value="${escapeHtml(description)}" required>
+    <input type="text" class="exp-line-desc" placeholder="${escapeHtml(
+      pt ? 'Observações / Notas (opcional)' : 'Notes / Description (optional)'
+    )}" value="${escapeHtml(description)}">
     <button type="button" class="exp-line-del" title="Remove row"><i class="fa-solid fa-trash"></i></button>
   `;
 
@@ -169,15 +214,29 @@ async function handleExpenseSubmit(e, onSaved) {
   for (const row of rows) {
     const cat = isItemized ? row.querySelector('.exp-line-cat').value : masterCategory;
     const amt = parseFlexibleNumber(row.querySelector('.exp-line-amt').value) || 0;
-    const desc = row.querySelector('.exp-line-desc').value.trim();
-    if (!cat || amt <= 0 || !desc) {
+    const empName = (row.querySelector('.exp-line-employee')?.value || '').trim();
+    const notes = (row.querySelector('.exp-line-desc')?.value || '').trim();
+    if (!cat || amt <= 0) {
       showToast(
         state.currentLanguage === 'pt' ? 'Preencha todos os itens da despesa.' : 'Please complete all line items.',
         true
       );
       return;
     }
-    items.push({ category: cat, amount: amt, description: desc });
+    if (isSalaryCategory(cat) && !empName) {
+      showToast(
+        state.currentLanguage === 'pt' ? 'Informe o nome do funcionário na linha de Salário.' : 'Enter the employee name for Salary line items.',
+        true
+      );
+      return;
+    }
+    const description = isSalaryCategory(cat) ? (notes ? `${empName} — ${notes}` : empName) : notes;
+    items.push({
+      category: cat,
+      amount: amt,
+      description,
+      employeeName: isSalaryCategory(cat) ? empName : ''
+    });
   }
 
   if (!items.length || !submitter || !date || !method) {

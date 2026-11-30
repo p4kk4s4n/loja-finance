@@ -1547,3 +1547,9 @@ dialog.menu-print-dialog {
   color: #4b5563;
   margin-top: 4px;
 }
+
+/* v2.3.1 Salary Employee Field */
+.exp-line-employee {
+  flex: 1 1 150px;
+  min-width: 140px;
+}

@@ -320,6 +320,7 @@ export async function saveExpenseToDb(payload) {
       amount,
       paymentMethod: payload.paymentMethod,
       description: item.description || '',
+      employeeName: item.employeeName || '',
       receiptId,
       legacyLink: ''
     });
