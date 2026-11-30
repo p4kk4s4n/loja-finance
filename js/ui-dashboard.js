@@ -41,7 +41,7 @@ export function bindDashboardEvents(switchTab) {
 
   document.getElementById('history-tbody')?.addEventListener('click', handleHistoryClick);
   document.getElementById('history-expenses-tbody')?.addEventListener('click', handleHistoryClick);
-  document.getElementById('dashboard-reconciliation-tbody')?.addEventListener('click', (e) => {
+  document.getElementById('history-daily-summary-tbody')?.addEventListener('click', (e) => {
     const btn = e.target.closest('[data-open-tally-date]');
     if (btn) {
       openTallyHistoryForDate(btn.dataset.openTallyStore, btn.dataset.openTallyDate);

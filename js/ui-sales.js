@@ -5,15 +5,17 @@ import {
   escapeHtml,
   formatCurrency,
   getEffectiveDaySales,
+  getSignedSubmissionAmount,
   getTodayISO,
   hideLoadingScreen,
   makeTallyDayId,
   parseFlexibleNumber,
+  round2,
   showLoadingScreen,
   showToast
 } from './utils.js';
 import { t } from './i18n.js';
-import { analyzeZReportWithAI } from './ai-ocr.js';
+import { analyzeMachineReceiptWithAI, analyzeZReportWithAI, hasGeminiApiKey } from './ai-ocr.js';
 import { saveSubmissionToDb } from './db.js';
 
 export function bindSalesEvents(onSavedSwitchToDashboard) {
@@ -55,6 +57,10 @@ export function bindSalesEvents(onSavedSwitchToDashboard) {
       document.getElementById(`stream-placeholder-${safeId}`).style.display = 'none';
       document.getElementById(`stream-preview-wrapper-${safeId}`).style.display = 'flex';
       document.getElementById(`stream-box-${safeId}`).classList.add('has-image');
+      hideLoadingScreen();
+      if (hasGeminiApiKey()) {
+        await scanMachineReceiptAI(safeId, input.dataset.streamName || '');
+      }
     } catch (err) {
       showToast(err.message, true);
     } finally {
@@ -63,6 +69,12 @@ export function bindSalesEvents(onSavedSwitchToDashboard) {
   });
 
   streamsContainer?.addEventListener('click', (e) => {
+    const scanStreamBtn = e.target.closest('.scan-stream-ai-btn');
+    if (scanStreamBtn?.dataset.safeId) {
+      e.stopPropagation();
+      scanMachineReceiptAI(scanStreamBtn.dataset.safeId, scanStreamBtn.dataset.streamName || '');
+      return;
+    }
     const btn = e.target.closest('.remove-image-btn');
     if (btn?.dataset.safeId) {
       e.stopPropagation();
@@ -76,6 +88,9 @@ export function bindSalesEvents(onSavedSwitchToDashboard) {
     document.getElementById('lbl-upload-daily').innerText = file.name;
     document.getElementById('btn-scan-daily-ai').style.display = 'inline-flex';
     state.currentDailyReceiptBase64 = await compressImage(file);
+    if (hasGeminiApiKey()) {
+      await scanDailyReceiptAI();
+    }
   });
 
   scanBtn?.addEventListener('click', scanDailyReceiptAI);
@@ -116,14 +131,19 @@ export function renderDynamicStreams(storeName) {
         <div class="form-group">
           <label>${escapeHtml(stream)} Receipt Photo</label>
           <div class="photo-upload-container" id="stream-box-${safeId}">
-            <input type="file" id="stream-file-${safeId}" data-safe-id="${safeId}" accept="image/*" capture="environment">
+            <input type="file" id="stream-file-${safeId}" data-safe-id="${safeId}" data-stream-name="${escapeHtml(stream)}" accept="image/*">
             <div class="upload-placeholder" id="stream-placeholder-${safeId}">
               <i class="fa-solid fa-camera upload-icon"></i>
               <div class="upload-text">Tap to Take Photo or Upload</div>
             </div>
             <div class="image-preview-wrapper" id="stream-preview-wrapper-${safeId}">
               <img id="stream-preview-img-${safeId}" class="image-preview" src="#" alt="${escapeHtml(stream)} receipt">
-              <button type="button" class="remove-image-btn" data-safe-id="${safeId}">Remove Image</button>
+              <div style="display:flex; gap:0.4rem; flex-wrap:wrap; justify-content:center;">
+                <button type="button" class="btn-secondary scan-stream-ai-btn" data-safe-id="${safeId}" data-stream-name="${escapeHtml(stream)}" style="padding:0.3rem 0.65rem; font-size:0.76rem;">
+                  <i class="fa-solid fa-wand-magic-sparkles"></i> ${escapeHtml(state.currentLanguage === 'pt' ? 'Ler com IA' : 'Scan with AI')}
+                </button>
+                <button type="button" class="remove-image-btn" data-safe-id="${safeId}">Remove Image</button>
+              </div>
             </div>
           </div>
         </div>
@@ -179,7 +199,12 @@ export function updateSalesTallyHint(precomputedManual = null) {
   );
   const tallyTotal = Number(tallyDoc?.total) || 0;
 
-  if (tallyTotal <= 0) {
+  const existingSubs = (state.rawSubmissions || []).filter(
+    (s) => (s.store || '').trim() === store && s.date === date
+  );
+  const existingManual = round2(existingSubs.reduce((acc, s) => acc + getSignedSubmissionAmount(s), 0));
+
+  if (tallyTotal <= 0 && existingSubs.length === 0) {
     box.style.display = 'none';
     return;
   }
@@ -194,58 +219,135 @@ export function updateSalesTallyHint(precomputedManual = null) {
       (parseFlexibleNumber(document.getElementById('cash-out')?.value) || 0);
   }
   const fees = parseFlexibleNumber(document.getElementById('fees-taxes')?.value) || 0;
-  const netManualForm = formManual - fees;
+  const netManualForm = round2(formManual - fees);
+  const combinedManual = round2(existingManual + netManualForm);
 
   const pt = state.currentLanguage === 'pt';
-  const eff = getEffectiveDaySales(netManualForm, tallyTotal);
+  const eff = getEffectiveDaySales(combinedManual, tallyTotal);
+
+  const parts = [];
+  if (existingSubs.length > 0) {
+    parts.push(
+      pt
+        ? `Já lançado hoje (${existingSubs.length} reg.): ${formatCurrency(existingManual)}`
+        : `Already logged (${existingSubs.length} entries): ${formatCurrency(existingManual)}`
+    );
+  }
+  if (tallyTotal > 0) {
+    parts.push(
+      pt
+        ? `Comanda: ${formatCurrency(tallyTotal)}`
+        : `Tally: ${formatCurrency(tallyTotal)}`
+    );
+  }
+  const summaryLine = `${store} (${date}) — ${parts.join(' · ')}`;
 
   let detailText = '';
   if (eff.unitemized > 0) {
     detailText = pt
-      ? `Diferença (+${formatCurrency(eff.unitemized)}) será registrada como "Não itemizado" → Total: ${formatCurrency(eff.reported)}`
-      : `Difference (+${formatCurrency(eff.unitemized)}) will record as "Unitemized" → Total: ${formatCurrency(eff.reported)}`;
-  } else if (netManualForm > 0) {
+      ? `Total no gráfico (sobreposto): ${formatCurrency(eff.reported)} (+${formatCurrency(eff.unitemized)} acima da Comanda)`
+      : `Graph total (overlay): ${formatCurrency(eff.reported)} (+${formatCurrency(eff.unitemized)} above Tally)`;
+  } else if (tallyTotal > 0) {
     detailText = pt
-      ? `A comanda registrada (${formatCurrency(eff.tally)}) já cobre ou supera este valor.`
-      : `The recorded tally (${formatCurrency(eff.tally)}) covers or exceeds this entry.`;
+      ? `Total no gráfico (sobreposto pela Comanda): ${formatCurrency(eff.reported)}`
+      : `Graph total (Tally overlay): ${formatCurrency(eff.reported)}`;
   } else {
     detailText = pt
-      ? 'Se preencher um valor maior aqui, apenas a diferença entrará como "Não itemizado".'
-      : 'If you enter a higher manual settlement here, only the difference counts as "Unitemized".';
+      ? `Novo total integrado no Caixa: ${formatCurrency(combinedManual)}`
+      : `New integrated Caixa total: ${formatCurrency(combinedManual)}`;
   }
 
   box.innerHTML = `
-    <i class="fa-solid fa-barcode" style="color:var(--primary); font-size:1.1rem;"></i>
+    <i class="fa-solid fa-layer-group" style="color:var(--primary); font-size:1.1rem;"></i>
     <div style="display:flex; flex-direction:column; gap:0.15rem;">
-      <strong>${escapeHtml(
-        pt
-          ? `Comanda de ${store} (${date}): ${formatCurrency(tallyTotal)}`
-          : `Recorded Tally for ${store} (${date}): ${formatCurrency(tallyTotal)}`
-      )}</strong>
+      <strong>${escapeHtml(summaryLine)}</strong>
       <span style="font-size:0.8rem; color:var(--text-secondary);">${escapeHtml(detailText)}</span>
     </div>
   `;
   box.style.display = 'flex';
 }
 
+async function scanMachineReceiptAI(safeId, streamName = '') {
+  const imgObj = state.uploadedImages?.[safeId];
+  if (!imgObj?.base64) return;
+  const pt = state.currentLanguage === 'pt';
+  showLoadingScreen(pt ? `Lendo ${streamName || 'recibo'} com IA...` : `Reading ${streamName || 'receipt'} with AI...`);
+  try {
+    const data = await analyzeMachineReceiptWithAI(imgObj.base64, streamName);
+    const totalVal = Number(data?.total);
+    const feeVal = Number(data?.fee);
+    const inputs = Array.from(document.querySelectorAll('.dynamic-stream-input'));
+    const targetInput =
+      inputs.find((el) => el.getAttribute('data-stream-name') === streamName) ||
+      inputs.find((el) => (el.getAttribute('data-stream-name') || '').replace(/[^a-zA-Z0-9]/g, '') === safeId);
+
+    if (targetInput && Number.isFinite(totalVal) && totalVal >= 0) {
+      targetInput.value = totalVal;
+    }
+    const feeEl = document.getElementById('fees-taxes');
+    if (feeEl && !feeEl.value.trim() && Number.isFinite(feeVal) && feeVal > 0) {
+      feeEl.value = feeVal;
+    }
+    calculateLiveTotal();
+    showToast(
+      pt
+        ? `${streamName || 'Recibo'} preenchido: ${formatCurrency(Number.isFinite(totalVal) ? totalVal : 0)}`
+        : `${streamName || 'Receipt'} populated: ${formatCurrency(Number.isFinite(totalVal) ? totalVal : 0)}`
+    );
+  } catch (err) {
+    showToast('AI Scan Error: ' + err.message, true);
+  } finally {
+    hideLoadingScreen();
+  }
+}
+
 async function scanDailyReceiptAI() {
   if (!state.currentDailyReceiptBase64) return;
   showLoadingScreen(state.currentLanguage === 'pt' ? 'Analisando Z-Report com IA...' : 'Scanning Z-Report with AI...');
   try {
-    const data = await analyzeZReportWithAI(state.currentDailyReceiptBase64);
-    const cardInput =
-      document.querySelector('.dynamic-stream-input[data-stream-name*="Machine 1 Card"]') ||
-      document.querySelector('.dynamic-stream-input[data-stream-name*="Card"]') ||
-      document.querySelector('.dynamic-stream-input');
-    if (cardInput && data.card) cardInput.value = data.card;
+    const inputs = Array.from(document.querySelectorAll('.dynamic-stream-input'));
+    const streamNames = inputs.map((el) => el.getAttribute('data-stream-name')).filter(Boolean);
+    const data = await analyzeZReportWithAI(state.currentDailyReceiptBase64, streamNames);
 
-    const pixInput =
-      document.querySelector('.dynamic-stream-input[data-stream-name*="Machine 1 PIX"]') ||
-      document.querySelector('.dynamic-stream-input[data-stream-name*="PIX"]');
-    if (pixInput && data.pix) pixInput.value = data.pix;
+    let populatedStreams = 0;
+    if (data?.streams && typeof data.streams === 'object') {
+      for (const [k, v] of Object.entries(data.streams)) {
+        const num = Number(v);
+        if (!Number.isFinite(num) || num < 0) continue;
+        const normKey = k.trim().toLowerCase();
+        const matchEl = inputs.find(
+          (el) => (el.getAttribute('data-stream-name') || '').trim().toLowerCase() === normKey
+        );
+        if (matchEl && (num > 0 || !matchEl.value.trim())) {
+          matchEl.value = num;
+          populatedStreams++;
+        }
+      }
+    }
 
-    if (data.cash) document.getElementById('cash-in').value = data.cash;
-    if (data.fee) document.getElementById('fees-taxes').value = data.fee;
+    if (populatedStreams === 0) {
+      const cardInput =
+        document.querySelector('.dynamic-stream-input[data-stream-name*="Machine 1 Card"]') ||
+        document.querySelector('.dynamic-stream-input[data-stream-name*="Card"]') ||
+        document.querySelector('.dynamic-stream-input');
+      if (cardInput && Number.isFinite(Number(data?.card)) && Number(data.card) > 0) {
+        cardInput.value = Number(data.card);
+      }
+
+      const pixInput =
+        document.querySelector('.dynamic-stream-input[data-stream-name*="Machine 1 PIX"]') ||
+        document.querySelector('.dynamic-stream-input[data-stream-name*="PIX"]');
+      if (pixInput && Number.isFinite(Number(data?.pix)) && Number(data.pix) > 0) {
+        pixInput.value = Number(data.pix);
+      }
+    }
+
+    if (Number.isFinite(Number(data?.cash)) && Number(data.cash) > 0) {
+      document.getElementById('cash-in').value = Number(data.cash);
+    }
+    if (Number.isFinite(Number(data?.fee)) && Number(data.fee) > 0) {
+      document.getElementById('fees-taxes').value = Number(data.fee);
+    }
 
     calculateLiveTotal();
     showToast(state.currentLanguage === 'pt' ? 'Z-Report lido com sucesso!' : 'Z-Report parsed successfully!');
@@ -274,28 +376,37 @@ async function handleFormSubmit(e, onSaved) {
   document.querySelectorAll('.dynamic-stream-input').forEach((input) => {
     const streamName = input.getAttribute('data-stream-name');
     const safeId = streamName.replace(/[^a-zA-Z0-9]/g, '');
-    const amt = parseFlexibleNumber(input.value) || 0;
-    if (amt > 0 || state.uploadedImages[safeId]) {
+    const raw = (input.value || '').trim();
+    const amt = parseFlexibleNumber(raw) || 0;
+    if ((raw !== '' && amt >= 0) || state.uploadedImages[safeId]) {
       streams.push({ name: streamName, amount: amt, photo: state.uploadedImages[safeId] || null });
     }
   });
 
-  const cin = parseFlexibleNumber(document.getElementById('cash-in').value) || 0;
-  if (cin > 0) streams.push({ name: 'Cash In', amount: cin, photo: null });
-  const cout = parseFlexibleNumber(document.getElementById('cash-out').value) || 0;
-  if (cout > 0) streams.push({ name: 'Cash Out', amount: cout, photo: null });
-  const fees = parseFlexibleNumber(document.getElementById('fees-taxes').value) || 0;
-  if (fees > 0) streams.push({ name: 'Fee', amount: fees, photo: null });
+  const cashInRaw = (document.getElementById('cash-in')?.value || '').trim();
+  const cin = parseFlexibleNumber(cashInRaw) || 0;
+  if (cashInRaw !== '' && cin >= 0) streams.push({ name: 'Cash In', amount: cin, photo: null });
 
-  const notes = document.getElementById('notes').value;
-  if (streams.length === 0) {
+  const cashOutRaw = (document.getElementById('cash-out')?.value || '').trim();
+  const cout = parseFlexibleNumber(cashOutRaw) || 0;
+  if (cashOutRaw !== '' && cout >= 0) streams.push({ name: 'Cash Out', amount: cout, photo: null });
+
+  const feesRaw = (document.getElementById('fees-taxes')?.value || '').trim();
+  const fees = parseFlexibleNumber(feesRaw) || 0;
+  if (feesRaw !== '' && fees >= 0) streams.push({ name: 'Fee', amount: fees, photo: null });
+
+  const notes = (document.getElementById('notes')?.value || '').trim();
+  if (streams.length === 0 && !notes) {
     showToast(
       state.currentLanguage === 'pt'
-        ? 'Insira os valores de vendas ou dinheiro.'
-        : 'Please input sales totals or cash before submitting.',
+        ? 'Insira ao menos um valor (mesmo 0) ou observação.'
+        : 'Please enter at least one value (even 0) or note before submitting.',
       true
     );
     return;
+  }
+  if (streams.length === 0 && notes) {
+    streams.push({ name: 'Cash In', amount: 0, photo: null });
   }
 
   showLoadingScreen(

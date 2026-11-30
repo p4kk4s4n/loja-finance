@@ -13,6 +13,10 @@ function getGeminiKey() {
   return (state.aiApiKey || localStorage.getItem('loja_gemini_key') || '').trim();
 }
 
+export function hasGeminiApiKey() {
+  return Boolean(getGeminiKey());
+}
+
 export function getGeminiModel(overrideModel) {
   let stored = '';
   try {
@@ -42,30 +46,63 @@ async function callGeminiVision(base64Image, promptText) {
     base64Data = body;
   }
 
-  const model = getGeminiModel();
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      contents: [
-        {
-          parts: [
-            { text: promptText },
-            { inline_data: { mime_type: mimeType, data: base64Data } }
-          ]
-        }
-      ],
-      generationConfig: { temperature: 0.1 }
-    })
-  });
+  const requestVision = async (targetModel) => {
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), 25000) : null;
+    try {
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(targetModel)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: controller?.signal,
+        body: JSON.stringify({
+          contents: [
+            {
+              parts: [
+                { text: promptText },
+                { inline_data: { mime_type: mimeType, data: base64Data } }
+              ]
+            }
+          ],
+          generationConfig: { temperature: 0.1 }
+        })
+      });
+      const json = await res.json().catch(() => ({}));
+      return { res, json, model: targetModel };
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  };
 
-  const json = await res.json();
-  if (json.error) {
-    throw new Error(`Gemini API Error (${model}): ${json.error.message}`);
+  let model = getGeminiModel();
+  let attempt = await requestVision(model);
+
+  if (!attempt.res.ok || attempt.json?.error) {
+    const errMsg = attempt.json?.error?.message || `HTTP ${attempt.res.status}`;
+    const shouldHeal = attempt.res.status === 404 || /not found|not supported|deprecated/i.test(errMsg);
+    if (shouldHeal) {
+      const candidates = await listAvailableGeminiModels(apiKey);
+      const fallbackModel = candidates.find((m) => m !== model);
+      if (fallbackModel) {
+        const retry = await requestVision(fallbackModel);
+        if (retry.res.ok && !retry.json?.error) {
+          attempt = retry;
+          model = fallbackModel;
+          state.aiModel = fallbackModel;
+          try {
+            localStorage.setItem('loja_gemini_model', fallbackModel);
+          } catch (_) {}
+        }
+      }
+    }
   }
 
-  const rawText = (json.candidates?.[0]?.content?.parts?.[0]?.text || '')
+  if (attempt.json?.error || !attempt.res.ok) {
+    const errMsg = attempt.json?.error?.message || `HTTP ${attempt.res.status}`;
+    throw new Error(`Gemini API Error (${attempt.model}): ${errMsg}`);
+  }
+
+  const rawText = (attempt.json.candidates?.[0]?.content?.parts?.[0]?.text || '')
     .replace(/```json/gi, '')
     .replace(/```/g, '')
     .trim();
@@ -171,7 +208,16 @@ export async function analyzeReceiptWithAI(base64Image) {
   return callGeminiVision(base64Image, prompt);
 }
 
-export async function analyzeZReportWithAI(base64Image) {
-  const prompt = "Analyze this Point of Sale (POS) batch settlement receipt (Z-Report). Look for: Total Credit/Debit Card Sales, Total PIX Sales, Total Cash Sales, and explicit Taxes or Processing Fees printed on the slip. Do NOT confuse PIX with normal Debit. Return strictly valid JSON with keys 'card', 'pix', 'cash', 'fee' mapped to numerical values (no currency symbols, 0 if missing). No markdown or backticks.";
+export async function analyzeZReportWithAI(base64Image, streamNames = []) {
+  const streamsList = Array.isArray(streamNames) && streamNames.length > 0
+    ? ` Also map any matching totals to a 'streams' object using these exact stream names if identifiable: ${streamNames.map((s) => `'${s}'`).join(', ')}.`
+    : '';
+  const prompt = `Analyze this Point of Sale (POS) batch settlement receipt (Z-Report) or machine summary screenshot. Look for: Total Credit/Debit Card Sales, Total PIX Sales, Total Cash Sales, and explicit Taxes or Processing Fees printed on the slip. Do NOT confuse PIX with normal Debit.${streamsList} Return strictly valid JSON with keys 'card', 'pix', 'cash', 'fee', and optional 'streams' mapped to numerical values (no currency symbols, 0 if missing). No markdown or backticks.`;
+  return callGeminiVision(base64Image, prompt);
+}
+
+export async function analyzeMachineReceiptWithAI(base64Image, streamName = '') {
+  const target = streamName ? ` for the payment terminal/stream "${streamName}"` : '';
+  const prompt = `Analyze this POS terminal receipt, settlement slip, or banking/machine screenshot${target}. Extract the gross total sales amount (and any explicit processing fee/tax if shown). Return strictly valid JSON with keys 'total' and 'fee' mapped to numerical values (no currency symbols, 0 if missing). No markdown or backticks.`;
   return callGeminiVision(base64Image, prompt);
 }

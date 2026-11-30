@@ -29,7 +29,7 @@
       <div class="brand">
         <div class="brand-icon"><i class="fa-solid fa-chart-line"></i></div>
         <div class="brand-name">Loja Finance</div>
-        <span id="header-version-pill" class="version-pill">v2.2.8</span>
+        <span id="header-version-pill" class="version-pill">v2.2.9</span>
       </div>
 
       <div class="user-info">
@@ -229,7 +229,7 @@
             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:1rem; flex-wrap:wrap; gap:0.5rem;">
               <h4 style="margin:0; font-family:var(--font-display); color:var(--text-secondary);">Register Settlement</h4>
               <div style="display:flex; gap:0.5rem; flex-wrap:wrap;">
-                <input type="file" id="daily-receipt-upload" accept="image/*" style="display:none;" capture="environment">
+                <input type="file" id="daily-receipt-upload" accept="image/*" style="display:none;">
                 <button type="button" class="btn-secondary" onclick="document.getElementById('daily-receipt-upload').click()">
                   <i class="fa-solid fa-camera"></i> <span id="lbl-upload-daily">Upload Z-Report</span>
                 </button>
@@ -280,7 +280,7 @@
               </div>
               <div class="form-group form-grid-full">
                 <label for="notes" data-i18n="daily_notes">Notes / Operating Expenses Detail</label>
-                <textarea id="notes" rows="2" required></textarea>
+                <textarea id="notes" rows="2"></textarea>
               </div>
 
               <div id="sales-tally-hint" class="sales-tally-hint form-grid-full" style="display:none;"></div>
@@ -703,11 +703,11 @@
           <div class="calc-container" style="margin-bottom:1.25rem;">
             <div class="calc-row">
               <span data-i18n="upd_current">Installed Version:</span>
-              <strong id="upd-current-ver">v2.2.8</strong>
+              <strong id="upd-current-ver">v2.2.9</strong>
             </div>
             <div class="calc-row">
               <span data-i18n="upd_latest">Latest on GitHub:</span>
-              <strong id="upd-latest-ver">v2.2.8</strong>
+              <strong id="upd-latest-ver">v2.2.9</strong>
             </div>
             <div class="calc-row">
               <label class="toggle-switch" for="pref-auto-update">
