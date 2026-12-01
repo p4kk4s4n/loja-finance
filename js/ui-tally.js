@@ -165,6 +165,9 @@ export function bindTallyEvents(switchTab) {
 
   const storeSelect = document.getElementById('tally-store-select');
   storeSelect?.addEventListener('change', () => {
+    if (storeSelect.value !== requestedLegacyStore) {
+      requestedLegacyStore = '';
+    }
     activeOrderId = '';
     selectedCategory = 'ALL';
     subscribedKey = '';
@@ -465,36 +468,57 @@ export function bindTallyEvents(switchTab) {
   });
   document.getElementById('btn-tally-retro-add')?.addEventListener('click', handleRetroAddLine);
   document.getElementById('tally-hist-lines-list')?.addEventListener('click', (e) => {
-    const recBtn = e.target.closest('[data-hist-receipt-line]');
+    const recBtn = e.target.closest('[data-hist-receipt-order]');
     if (recBtn) {
-      const targetId = recBtn.dataset.histReceiptLine;
+      const orderKey = recBtn.dataset.histReceiptOrder;
       const lines = state.activeTallyLines || [];
-      const clicked = lines.find((l) => l.id === targetId);
-      if (clicked) {
-        const groupLines = clicked.orderId
-          ? lines.filter((l) => l.orderId === clicked.orderId && !l.voided)
-          : [clicked];
-        openOrderReceiptModal({
-          storeName: getSelectedStoreId(),
-          order: {
-            id: clicked.orderId || clicked.id,
-            date: getHistoryDate(),
-            tableNumber: clicked.tableNumber || '',
-            payment: clicked.payment || '',
-            operator: stripRoleSuffix(clicked.userName || ''),
-            items: groupLines.map((l) => ({ name: l.name, price: l.price, qty: l.qty }))
-          }
-        });
+      const orderLines = lines.filter((l) => (l.orderId || l.id) === orderKey);
+      const activeLines = orderLines.filter((l) => !l.voided);
+      const first = activeLines[0] || orderLines[0];
+      if (!first || activeLines.length === 0) {
+        showToast(isPt() ? 'Pedido sem itens ativos para recibo.' : 'No active items for receipt.', true);
+        return;
       }
+      openOrderReceiptModal({
+        storeName: getSelectedStoreId(),
+        order: {
+          id: first.orderId || first.id,
+          date: getHistoryDate(),
+          tableNumber: first.tableNumber || '',
+          payment: first.payment || '',
+          operator: stripRoleSuffix(first.userName || ''),
+          items: activeLines.map((l) => ({ name: l.name, price: l.price, qty: l.qty }))
+        }
+      });
       return;
     }
+
+    const addOrderBtn = e.target.closest('[data-hist-add-order]');
+    if (addOrderBtn) {
+      const roleKind = normalizeUserRole(state.currentUser?.role);
+      if (roleKind !== 'admin' && roleKind !== 'partner') return;
+      const orderKey = addOrderBtn.dataset.histAddOrder;
+      const orderLines = (state.activeTallyLines || []).filter((l) => (l.orderId || l.id) === orderKey);
+      const refLine = orderLines.find((l) => !l.voided) || orderLines[0];
+      openOrderLineModal({
+        mode: 'add',
+        storeId: getSelectedStoreId(),
+        date: getHistoryDate(),
+        orderKey,
+        tableNumber: refLine?.tableNumber || '',
+        payment: refLine?.payment || ''
+      });
+      return;
+    }
+
     handleHistoryLineAction(e);
   });
   document.getElementById('btn-tally-edit-log')?.addEventListener('click', openEditLogModal);
 
   const editModal = document.getElementById('tally-edit-line-modal');
   document.getElementById('btn-close-tally-edit')?.addEventListener('click', () => editModal?.close());
-  document.getElementById('btn-tally-edit-save')?.addEventListener('click', saveEditedLineQty);
+  document.getElementById('btn-tally-edit-save')?.addEventListener('click', saveOrderLineModal);
+  document.getElementById('tally-edit-item-select')?.addEventListener('change', syncEditModalMiscVisibility);
   editModal?.addEventListener('click', (e) => {
     if (e.target === editModal) editModal.close();
   });
@@ -1263,84 +1287,120 @@ function renderHistoryView() {
   const selfName = stripRoleSuffix(state.currentUser?.name).toLowerCase();
   const selfId = state.currentUser?.id || '';
 
-  linesList.innerHTML = lines
-    .map((line) => {
-      const isVoided = line.voided === true;
-      const subtotal = round2((Number(line.price) || 0) * (Number(line.qty) || 0));
-      const timeLabel = line.createdAt
-        ? new Date(line.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+  const orderMap = new Map();
+  for (const line of lines) {
+    const key = line.orderId || line.id;
+    if (!orderMap.has(key)) {
+      orderMap.set(key, { orderKey: key, lines: [] });
+    }
+    orderMap.get(key).lines.push(line);
+  }
+
+  linesList.innerHTML = Array.from(orderMap.values())
+    .map((group) => {
+      const activeLines = group.lines.filter((l) => l.voided !== true);
+      const rep = activeLines[0] || group.lines[0];
+      const orderTotal = round2(
+        activeLines.reduce((acc, l) => acc + (Number(l.price) || 0) * (Number(l.qty) || 0), 0)
+      );
+      const shortCode = String(group.orderKey).slice(-6).toUpperCase();
+      const timeLabel = rep.createdAt
+        ? new Date(rep.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
         : '';
-      const whoLabel = stripRoleSuffix(line.userName || '');
-      const payLabel = line.payment ? getPaymentMethodTranslation(line.payment) : '';
-      const tableBadge = line.tableNumber
+      const whoLabel = stripRoleSuffix(rep.userName || '');
+      const payLabel = rep.payment ? getPaymentMethodTranslation(rep.payment) : '';
+      const tableBadge = rep.tableNumber
         ? `<span class="badge"><i class="fa-solid fa-chair"></i> ${escapeHtml(
-            (isPt() ? 'Mesa ' : 'Table ') + line.tableNumber
+            (isPt() ? 'Mesa ' : 'Table ') + rep.tableNumber
           )}</span>`
         : '';
-      const isOwner =
-        (selfId && line.userId === selfId) ||
-        (selfName && stripRoleSuffix(line.userName).toLowerCase() === selfName);
-      const canEmployeeUndo = !isVoided && !isManager && dateIso === todayIso && isOwner;
-      const canManagerEdit = !isVoided && isManager;
 
-      let statusNote = '';
-      if (isVoided) {
-        statusNote = `<span class="badge" style="color:var(--danger);">${escapeHtml(
-          isPt() ? `Estornado por ${stripRoleSuffix(line.voidedBy || '')}` : `Voided by ${stripRoleSuffix(line.voidedBy || '')}`
-        )}</span>`;
-      } else if (line.editedBy) {
-        statusNote = `<span class="badge">${escapeHtml(
-          isPt() ? `Editado por ${stripRoleSuffix(line.editedBy)}` : `Edited by ${stripRoleSuffix(line.editedBy)}`
-        )}</span>`;
-      } else if (line.retroactive) {
-        statusNote = `<span class="badge">${escapeHtml(isPt() ? 'Retroativo' : 'Retroactive')}</span>`;
-      }
-
-      const receiptBtn = !isVoided
-        ? `<button type="button" class="btn-secondary" style="padding:0.28rem 0.55rem; font-size:0.75rem;" data-hist-receipt-line="${escapeHtml(line.id)}" title="${escapeHtml(isPt() ? 'Recibo / Cupom' : 'Receipt')}"><i class="fa-solid fa-receipt"></i></button>`
+      const receiptBtn =
+        activeLines.length > 0
+          ? `<button type="button" class="btn-secondary" style="padding:0.28rem 0.6rem; font-size:0.76rem;" data-hist-receipt-order="${escapeHtml(group.orderKey)}" title="${escapeHtml(isPt() ? 'Recibo / Cupom' : 'Receipt')}"><i class="fa-solid fa-receipt"></i> ${escapeHtml(isPt() ? 'Recibo' : 'Receipt')}</button>`
+          : '';
+      const addItemBtn = isManager
+        ? `<button type="button" class="btn-secondary" style="padding:0.28rem 0.6rem; font-size:0.76rem;" data-hist-add-order="${escapeHtml(group.orderKey)}" title="${escapeHtml(isPt() ? 'Adicionar item ao pedido' : 'Add item to order')}"><i class="fa-solid fa-plus"></i> Item</button>`
         : '';
 
-      const actionsHtml = canManagerEdit
-        ? `
-          <div style="display:flex; gap:0.4rem; flex-wrap:wrap;">
-            ${receiptBtn}
-            <button type="button" class="btn-secondary" style="padding:0.28rem 0.6rem; font-size:0.75rem;" data-line-act="edit" data-line-id="${escapeHtml(line.id)}">
-              <i class="fa-solid fa-pen"></i> ${escapeHtml(isPt() ? 'Qtd' : 'Qty')}
-            </button>
-            <button type="button" class="btn-danger-outline" data-line-act="void" data-line-id="${escapeHtml(line.id)}">
-              <i class="fa-solid fa-ban"></i> ${escapeHtml(isPt() ? 'Estornar' : 'Void')}
-            </button>
-          </div>
-        `
-        : canEmployeeUndo
-          ? `
-            <div style="display:flex; gap:0.4rem; flex-wrap:wrap;">
-              ${receiptBtn}
-              <button type="button" class="btn-danger-outline" data-line-act="void" data-line-id="${escapeHtml(line.id)}">
-                <i class="fa-solid fa-rotate-left"></i> ${escapeHtml(isPt() ? 'Desfazer' : 'Undo')}
-              </button>
+      const linesHtml = group.lines
+        .map((line) => {
+          const isVoided = line.voided === true;
+          const subtotal = round2((Number(line.price) || 0) * (Number(line.qty) || 0));
+          const isOwner =
+            (selfId && line.userId === selfId) ||
+            (selfName && stripRoleSuffix(line.userName).toLowerCase() === selfName);
+          const canEmployeeUndo = !isVoided && !isManager && dateIso === todayIso && isOwner;
+          const canManagerEdit = !isVoided && isManager;
+
+          let statusNote = '';
+          if (isVoided) {
+            statusNote = `<span class="badge" style="color:var(--danger);">${escapeHtml(
+              isPt() ? `Estornado por ${stripRoleSuffix(line.voidedBy || '')}` : `Voided by ${stripRoleSuffix(line.voidedBy || '')}`
+            )}</span>`;
+          } else if (line.editedBy) {
+            statusNote = `<span class="badge">${escapeHtml(
+              isPt() ? `Editado por ${stripRoleSuffix(line.editedBy)}` : `Edited by ${stripRoleSuffix(line.editedBy)}`
+            )}</span>`;
+          } else if (line.retroactive) {
+            statusNote = `<span class="badge">${escapeHtml(isPt() ? 'Retroativo' : 'Retroactive')}</span>`;
+          }
+
+          const actionsHtml = canManagerEdit
+            ? `
+              <div style="display:flex; gap:0.4rem; flex-wrap:wrap;">
+                <button type="button" class="btn-secondary" style="padding:0.25rem 0.55rem; font-size:0.74rem;" data-line-act="edit" data-line-id="${escapeHtml(line.id)}">
+                  <i class="fa-solid fa-pen"></i> ${escapeHtml(isPt() ? 'Editar' : 'Edit')}
+                </button>
+                <button type="button" class="btn-danger-outline" data-line-act="void" data-line-id="${escapeHtml(line.id)}">
+                  <i class="fa-solid fa-ban"></i> ${escapeHtml(isPt() ? 'Estornar' : 'Void')}
+                </button>
+              </div>
+            `
+            : canEmployeeUndo
+              ? `
+                <button type="button" class="btn-danger-outline" data-line-act="void" data-line-id="${escapeHtml(line.id)}">
+                  <i class="fa-solid fa-rotate-left"></i> ${escapeHtml(isPt() ? 'Desfazer' : 'Undo')}
+                </button>
+              `
+              : '';
+
+          return `
+            <div class="tally-line-row ${isVoided ? 'voided' : ''}">
+              <div class="tally-line-main">
+                <div>
+                  <strong>${line.qty}× ${escapeHtml(line.name)}</strong>
+                  <span style="color:var(--text-secondary); font-size:0.82rem; margin-left:0.35rem;">(${formatCurrency(line.price)})</span>
+                  ${statusNote}
+                </div>
+              </div>
+              <div style="display:flex; align-items:center; gap:0.65rem; flex-wrap:wrap;">
+                <strong style="font-family:var(--font-display);">${formatCurrency(subtotal)}</strong>
+                ${actionsHtml}
+              </div>
             </div>
-          `
-          : receiptBtn;
+          `;
+        })
+        .join('');
 
       return `
-        <div class="tally-line-row ${isVoided ? 'voided' : ''}">
-          <div class="tally-line-main">
-            <div>
-              <strong>${line.qty}× ${escapeHtml(line.name)}</strong>
-              <span style="color:var(--text-secondary); font-size:0.82rem; margin-left:0.35rem;">(${formatCurrency(line.price)})</span>
-            </div>
-            <div style="font-size:0.78rem; color:var(--text-secondary); display:flex; gap:0.5rem; flex-wrap:wrap; margin-top:0.2rem;">
+        <div class="tally-hist-order-card" data-order-key="${escapeHtml(group.orderKey)}">
+          <div class="tally-hist-order-head">
+            <div class="tally-hist-order-meta">
+              <strong style="color:var(--text-primary); font-family:var(--font-display);">#${escapeHtml(shortCode)}</strong>
               ${timeLabel ? `<span><i class="fa-regular fa-clock"></i> ${escapeHtml(timeLabel)}</span>` : ''}
               ${whoLabel ? `<span><i class="fa-regular fa-user"></i> ${escapeHtml(whoLabel)}</span>` : ''}
               ${tableBadge}
               ${payLabel ? `<span class="badge">${escapeHtml(payLabel)}</span>` : ''}
-              ${statusNote}
+            </div>
+            <div class="tally-hist-order-actions">
+              <strong style="font-family:var(--font-display); color:var(--accent);">${formatCurrency(orderTotal)}</strong>
+              ${addItemBtn}
+              ${receiptBtn}
             </div>
           </div>
-          <div style="display:flex; align-items:center; gap:0.65rem; flex-wrap:wrap;">
-            <strong style="font-family:var(--font-display);">${formatCurrency(subtotal)}</strong>
-            ${actionsHtml}
+          <div class="tally-hist-order-lines">
+            ${linesHtml}
           </div>
         </div>
       `;
@@ -1382,6 +1442,70 @@ async function handleRetroAddLine() {
   }
 }
 
+function syncEditModalMiscVisibility() {
+  const selectEl = document.getElementById('tally-edit-item-select');
+  const miscBox = document.getElementById('tally-edit-misc-fields');
+  if (selectEl && miscBox) {
+    miscBox.style.display = selectEl.value === '__MISC__' ? 'block' : 'none';
+  }
+}
+
+function openOrderLineModal({ mode = 'edit', storeId, date, line = null, orderKey = '', tableNumber = '', payment = '' }) {
+  editingLineTarget = { mode, storeId, date, line, orderKey, tableNumber, payment };
+
+  const titleEl = document.getElementById('tally-edit-modal-title');
+  const lbl = document.getElementById('tally-edit-item-label');
+  const selectEl = document.getElementById('tally-edit-item-select');
+  const descEl = document.getElementById('tally-edit-desc-input');
+  const priceEl = document.getElementById('tally-edit-price-input');
+  const qtyEl = document.getElementById('tally-edit-qty-input');
+
+  const storeItems = getStoreActiveItems();
+  if (selectEl) {
+    const itemOpts = storeItems
+      .map(
+        (m) => `<option value="${escapeHtml(m.id)}">${escapeHtml(m.name)} (${formatCurrency(m.price)})</option>`
+      )
+      .join('');
+    const miscLabel = isPt() ? 'Diversos / Avulso (descrição e preço livre)' : 'Miscellaneous / Custom item';
+    selectEl.innerHTML = `${itemOpts}<option value="__MISC__">${escapeHtml(miscLabel)}</option>`;
+  }
+
+  if (mode === 'edit' && line) {
+    if (titleEl) titleEl.textContent = isPt() ? 'Editar Item do Pedido' : 'Edit Order Item';
+    const shortCode = String(line.orderId || line.id).slice(-6).toUpperCase();
+    if (lbl) lbl.textContent = `#${shortCode} — ${line.name} (${line.qty}× ${formatCurrency(line.price)})`;
+
+    const isMiscOrMissing =
+      String(line.itemId || '').startsWith('misc_') ||
+      !storeItems.some((m) => m.id === line.itemId);
+
+    if (selectEl) {
+      selectEl.value = isMiscOrMissing ? '__MISC__' : line.itemId;
+    }
+    if (descEl) descEl.value = isMiscOrMissing ? (line.name || '') : '';
+    if (priceEl) priceEl.value = Number(line.price || 0).toFixed(2);
+    if (qtyEl) qtyEl.value = String(line.qty || 1);
+  } else {
+    if (titleEl) titleEl.textContent = isPt() ? 'Adicionar Item ao Pedido' : 'Add Item to Order';
+    const shortCode = String(orderKey || '').slice(-6).toUpperCase();
+    const metaParts = [`#${shortCode}`];
+    if (tableNumber) metaParts.push((isPt() ? 'Mesa ' : 'Table ') + tableNumber);
+    if (payment) metaParts.push(getPaymentMethodTranslation(payment));
+    if (lbl) lbl.textContent = metaParts.join(' • ');
+
+    if (selectEl) {
+      selectEl.value = storeItems.length ? storeItems[0].id : '__MISC__';
+    }
+    if (descEl) descEl.value = '';
+    if (priceEl) priceEl.value = '0.00';
+    if (qtyEl) qtyEl.value = '1';
+  }
+
+  syncEditModalMiscVisibility();
+  document.getElementById('tally-edit-line-modal')?.showModal();
+}
+
 async function handleHistoryLineAction(e) {
   const btn = e.target.closest('[data-line-act]');
   if (!btn) return;
@@ -1396,12 +1520,7 @@ async function handleHistoryLineAction(e) {
   const dateIso = getHistoryDate();
 
   if (act === 'edit' && isManager) {
-    editingLineTarget = { storeId, date: dateIso, line };
-    const lbl = document.getElementById('tally-edit-item-label');
-    const qtyEl = document.getElementById('tally-edit-qty-input');
-    if (lbl) lbl.textContent = `${line.name} (${formatCurrency(line.price)})`;
-    if (qtyEl) qtyEl.value = String(line.qty || 1);
-    document.getElementById('tally-edit-line-modal')?.showModal();
+    openOrderLineModal({ mode: 'edit', storeId, date: dateIso, line });
     return;
   }
 
@@ -1424,26 +1543,78 @@ async function handleHistoryLineAction(e) {
   }
 }
 
-async function saveEditedLineQty() {
+async function saveOrderLineModal() {
   if (!editingLineTarget) return;
+  const selectVal = document.getElementById('tally-edit-item-select')?.value || '';
+  const descVal = (document.getElementById('tally-edit-desc-input')?.value || '').trim();
+  const priceVal = round2(Math.max(0, Number(document.getElementById('tally-edit-price-input')?.value) || 0));
   const newQty = Math.max(1, parseInt(document.getElementById('tally-edit-qty-input')?.value, 10) || 1);
-  const { storeId, date, line } = editingLineTarget;
+
+  const { mode, storeId, date, line, orderKey, tableNumber, payment } = editingLineTarget;
+  let resolvedItem = null;
+
+  if (selectVal === '__MISC__') {
+    if (!descVal) {
+      showToast(isPt() ? 'Informe a descrição do item diverso.' : 'Enter a description for the custom item.', true);
+      return;
+    }
+    const existingMiscId = mode === 'edit' && String(line?.itemId || '').startsWith('misc_') ? line.itemId : `misc_${Date.now()}`;
+    resolvedItem = {
+      id: existingMiscId,
+      name: descVal,
+      category: isPt() ? 'Diversos' : 'Misc',
+      barcode: '',
+      price: priceVal
+    };
+  } else {
+    const catItem = getStoreActiveItems().find((m) => m.id === selectVal);
+    if (!catItem) {
+      showToast(isPt() ? 'Selecione um item válido.' : 'Select a valid item.', true);
+      return;
+    }
+    resolvedItem = {
+      id: catItem.id,
+      name: catItem.name,
+      category: catItem.category || '',
+      barcode: catItem.barcode || '',
+      price: round2(Number(catItem.price) || 0)
+    };
+  }
+
   document.getElementById('tally-edit-line-modal')?.close();
   editingLineTarget = null;
 
-  showLoadingScreen(isPt() ? 'Atualizando quantidade...' : 'Updating quantity...');
+  showLoadingScreen(mode === 'add'
+    ? (isPt() ? 'Adicionando item ao pedido...' : 'Adding item to order...')
+    : (isPt() ? 'Atualizando item...' : 'Updating order item...'));
   try {
-    await editTallyLineInDb({
-      storeId,
-      date,
-      lineId: line.id,
-      newQty,
-      userId: state.currentUser?.id || '',
-      userName: state.currentUser?.name || ''
-    });
-    showToast(isPt() ? 'Quantidade atualizada!' : 'Quantity updated!');
+    if (mode === 'add') {
+      await addRetroactiveTallyLineToDb({
+        storeId,
+        date,
+        item: resolvedItem,
+        qty: newQty,
+        payment: payment || '',
+        orderId: orderKey || '',
+        tableNumber: tableNumber || '',
+        userId: state.currentUser?.id || '',
+        userName: state.currentUser?.name || ''
+      });
+      showToast(isPt() ? 'Item adicionado ao pedido!' : 'Item added to order!');
+    } else {
+      await editTallyLineInDb({
+        storeId,
+        date,
+        lineId: line.id,
+        newQty,
+        newItem: resolvedItem,
+        userId: state.currentUser?.id || '',
+        userName: state.currentUser?.name || ''
+      });
+      showToast(isPt() ? 'Pedido atualizado!' : 'Order updated!');
+    }
   } catch (err) {
-    showToast('Error updating quantity: ' + err.message, true);
+    showToast('Error saving order item: ' + err.message, true);
   } finally {
     hideLoadingScreen();
   }
@@ -1476,13 +1647,19 @@ async function openEditLogModal() {
                 ? isPt()
                   ? 'Adicionou'
                   : 'Added'
-                : isPt()
-                  ? 'Alterou Qtd'
-                  : 'Edited Qty';
+                : ed.action === 'edit_line'
+                  ? isPt()
+                    ? 'Editou Item'
+                    : 'Edited Item'
+                  : isPt()
+                    ? 'Alterou Qtd'
+                    : 'Edited Qty';
           const detail =
-            ed.action === 'edit_qty'
-              ? `${ed.before?.qty ?? '?'} → ${ed.after?.qty ?? '?'}`
-              : `${ed.after?.qty ?? ed.before?.qty ?? 1}×`;
+            ed.action === 'edit_line'
+              ? `${ed.before?.qty ?? '?'}× ${ed.before?.name ?? ''} → ${ed.after?.qty ?? '?'}× ${ed.after?.name ?? ''}`
+              : ed.action === 'edit_qty'
+                ? `${ed.before?.qty ?? '?'} → ${ed.after?.qty ?? '?'}`
+                : `${ed.after?.qty ?? ed.before?.qty ?? 1}×`;
           return `
             <div class="calc-row" style="flex-direction:column; align-items:flex-start; gap:0.25rem;">
               <div style="display:flex; justify-content:space-between; width:100%; gap:0.5rem;">

@@ -657,6 +657,8 @@ export async function addRetroactiveTallyLineToDb({
   item,
   qty = 1,
   payment = '',
+  orderId = '',
+  tableNumber = '',
   userId = '',
   userName = ''
 }) {
@@ -681,7 +683,8 @@ export async function addRetroactiveTallyLineToDb({
     category: item.category || '',
     price,
     qty: cleanQty,
-    orderId: `retro_${Date.now()}`,
+    orderId: orderId || lineRef.id,
+    tableNumber: tableNumber || '',
     payment: payment || '',
     userId: userId || '',
     userName: userName || '',
@@ -779,7 +782,7 @@ export async function voidTallyLineInDb({ storeId, date, lineId, userId = '', us
   });
 }
 
-export async function editTallyLineInDb({ storeId, date, lineId, newQty, userId = '', userName = '' }) {
+export async function editTallyLineInDb({ storeId, date, lineId, newQty, newItem = null, userId = '', userName = '' }) {
   const cleanQty = Math.max(1, Math.round(Number(newQty) || 0));
   if (!storeId || !date || !lineId || cleanQty < 1) return;
 
@@ -797,15 +800,33 @@ export async function editTallyLineInDb({ storeId, date, lineId, newQty, userId 
     if (lineData.voided === true) return;
 
     const oldQty = Number(lineData.qty) || 0;
-    if (oldQty === cleanQty) return;
+    const oldPrice = round2(Number(lineData.price) || 0);
+    const oldItemId = lineData.itemId || '';
+    const oldName = lineData.name || '';
 
-    const price = Number(lineData.price) || 0;
+    const hasReplacement = newItem && typeof newItem === 'object';
+    const nextItemId = hasReplacement && newItem.id !== undefined ? String(newItem.id || '') : oldItemId;
+    const nextName = hasReplacement && newItem.name ? String(newItem.name).trim() : oldName;
+    const nextCategory = hasReplacement && newItem.category !== undefined ? String(newItem.category || '') : (lineData.category || '');
+    const nextBarcode = hasReplacement && newItem.barcode !== undefined ? normalizeBarcode(newItem.barcode || '') : (lineData.barcode || '');
+    const nextPrice = hasReplacement && newItem.price !== undefined ? round2(Number(newItem.price) || 0) : oldPrice;
+
+    const itemChanged = oldItemId !== nextItemId || oldName !== nextName || oldPrice !== nextPrice;
+    if (oldQty === cleanQty && !itemChanged) return;
+
+    const oldSub = round2(oldPrice * oldQty);
+    const newSub = round2(nextPrice * cleanQty);
     const qtyDiff = cleanQty - oldQty;
-    const totalDiff = round2(qtyDiff * price);
+    const totalDiff = round2(newSub - oldSub);
     const dayData = daySnap.exists() ? daySnap.data() : { total: 0, itemCount: 0, cardPixTotal: 0 };
     const isCardPix = lineData.payment === 'Card' || lineData.payment === 'PIX';
 
     tx.update(lineRef, {
+      itemId: nextItemId,
+      name: nextName,
+      category: nextCategory,
+      barcode: nextBarcode,
+      price: nextPrice,
       qty: cleanQty,
       editedBy: userName || '',
       editedAt: nowIso
@@ -832,10 +853,10 @@ export async function editTallyLineInDb({ storeId, date, lineId, newQty, userId 
       storeId,
       date,
       lineId,
-      itemName: lineData.name || '',
-      action: 'edit_qty',
-      before: { qty: oldQty, price },
-      after: { qty: cleanQty, price },
+      itemName: nextName,
+      action: itemChanged ? 'edit_line' : 'edit_qty',
+      before: { itemId: oldItemId, name: oldName, qty: oldQty, price: oldPrice },
+      after: { itemId: nextItemId, name: nextName, qty: cleanQty, price: nextPrice },
       userId: userId || '',
       userName: userName || '',
       at: nowIso

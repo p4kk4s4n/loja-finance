@@ -29,7 +29,7 @@
       <div class="brand">
         <div class="brand-icon"><i class="fa-solid fa-chart-line"></i></div>
         <div class="brand-name">Loja Finance</div>
-        <span id="header-version-pill" class="version-pill">v2.3.1</span>
+        <span id="header-version-pill" class="version-pill">v2.3.2</span>
       </div>
 
       <div class="user-info">
@@ -725,11 +725,11 @@
           <div class="calc-container" style="margin-bottom:1.25rem;">
             <div class="calc-row">
               <span data-i18n="upd_current">Installed Version:</span>
-              <strong id="upd-current-ver">v2.3.1</strong>
+              <strong id="upd-current-ver">v2.3.2</strong>
             </div>
             <div class="calc-row">
               <span data-i18n="upd_latest">Latest on GitHub:</span>
-              <strong id="upd-latest-ver">v2.3.1</strong>
+              <strong id="upd-latest-ver">v2.3.2</strong>
             </div>
             <div class="calc-row">
               <label class="toggle-switch" for="pref-auto-update">
@@ -1062,9 +1062,23 @@
     <div class="glass-card" style="padding:1.4rem;">
       <h3 class="glass-card-title" style="margin-bottom:0.75rem;">
         <i class="fa-solid fa-pen" style="color:var(--primary);"></i>
-        <span data-i18n="tally_edit_modal_title">Editar Quantidade</span>
+        <span id="tally-edit-modal-title" data-i18n="tally_edit_modal_title">Editar Item do Pedido</span>
       </h3>
-      <p id="tally-edit-item-label" style="font-size:0.9rem; font-weight:600; margin-bottom:0.85rem;"></p>
+      <p id="tally-edit-item-label" style="font-size:0.86rem; color:var(--text-secondary); margin-bottom:0.85rem;"></p>
+      <div class="form-group" style="margin-bottom:0.8rem;">
+        <label for="tally-edit-item-select" data-i18n="tally_tbl_item">Item</label>
+        <select id="tally-edit-item-select"></select>
+      </div>
+      <div id="tally-edit-misc-fields" style="display:none; margin-bottom:0.8rem; padding:0.75rem; background:var(--input-bg); border:1px solid var(--panel-border); border-radius:var(--radius-sm);">
+        <div class="form-group" style="margin-bottom:0.65rem;">
+          <label for="tally-edit-desc-input">Descrição (Diversos)</label>
+          <input type="text" id="tally-edit-desc-input" placeholder="Ex: Taxa de entrega, item avulso...">
+        </div>
+        <div class="form-group" style="margin-bottom:0;">
+          <label for="tally-edit-price-input">Preço Unitário (R$)</label>
+          <input type="number" id="tally-edit-price-input" step="0.01" min="0" value="0.00">
+        </div>
+      </div>
       <div class="form-group" style="margin-bottom:1rem;">
         <label for="tally-edit-qty-input" data-i18n="tally_tbl_qty">Qtd</label>
         <input type="number" id="tally-edit-qty-input" min="1" value="1">
