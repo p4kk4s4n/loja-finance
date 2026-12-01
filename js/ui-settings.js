@@ -161,6 +161,21 @@ export function bindSettingsEvents(onPrefsOrDashboardRefresh) {
   });
 
   rosterBody?.addEventListener('click', (e) => {
+    const pinVisBtn = e.target.closest('[data-toggle-pin-vis]');
+    if (pinVisBtn) {
+      const wrap = pinVisBtn.closest('.pin-input-wrap');
+      const inp = wrap?.querySelector('.edit-member-pin');
+      const icon = pinVisBtn.querySelector('i');
+      if (inp) {
+        const show = inp.type === 'password';
+        inp.type = show ? 'text' : 'password';
+        if (icon) {
+          icon.className = show ? 'fa-regular fa-eye-slash' : 'fa-regular fa-eye';
+        }
+      }
+      return;
+    }
+
     const delBtn = e.target.closest('[data-delete-member]');
     if (delBtn) {
       const idx = Number(delBtn.dataset.deleteMember);
@@ -601,7 +616,10 @@ export function renderSettingsRoster() {
       }
 
       const roleNorm = (member.role || '').toString().trim().toLowerCase();
-      const pinPlaceholder = member.newPin ? escapeHtml(member.newPin) : member.pinHash ? '••••' : 'PIN';
+      const currentPin = member.newPin !== undefined ? member.newPin : (member.pin || '');
+      const pinPlaceholder = member.pinHash && !currentPin
+        ? (state.currentLanguage === 'pt' ? '•••• (redefinir)' : '•••• (reset)')
+        : 'PIN';
 
       return `
         <tr>
@@ -644,8 +662,11 @@ export function renderSettingsRoster() {
           <td style="min-width:110px;">
             ${!isPartner && (member.payFrequency === 'Weekly' || member.payFrequency === 'Monthly') ? buildPayDaySelect(index, member.payFrequency, member.payDay) : '<span style="font-size:0.8rem; color:var(--text-muted);">—</span>'}
           </td>
-          <td style="min-width:95px;">
-            <input type="text" class="roster-cell-input" style="text-align:center;" data-idx="${index}" data-field="newPin" value="${escapeHtml(member.newPin || '')}" placeholder="${pinPlaceholder}">
+          <td style="min-width:130px;">
+            <div class="pin-input-wrap">
+              <input type="password" class="roster-cell-input edit-member-pin" style="text-align:center;" data-idx="${index}" data-field="newPin" value="${escapeHtml(currentPin)}" placeholder="${escapeHtml(pinPlaceholder)}" autocomplete="off">
+              <button type="button" class="btn-secondary btn-toggle-pin" data-toggle-pin-vis="${index}" title="${escapeHtml(state.currentLanguage === 'pt' ? 'Mostrar / Ocultar PIN' : 'Show / Hide PIN')}" aria-label="Toggle PIN visibility"><i class="fa-regular fa-eye"></i></button>
+            </div>
           </td>
           <td style="text-align:center; min-width:100px;">
             <button type="button" data-delete-member="${index}" class="btn-danger-outline"><i class="fa-solid fa-trash"></i> ${escapeHtml(t('btn_remove'))}</button>
@@ -785,6 +806,7 @@ function addMemberToRosterList() {
     role,
     equity,
     storeAssignment: storeAsg,
+    pin: pinCode,
     newPin: pinCode,
     pinHash: '',
     salary,

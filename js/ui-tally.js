@@ -30,6 +30,7 @@ import {
   editTallyLineInDb,
   fetchStoreBrandingFromDb,
   fetchTallyEditsFromDb,
+  reassignTallyDayStoreInDb,
   saveOpenOrdersToDb,
   subscribeTallyDayLines,
   voidTallyLineInDb
@@ -64,6 +65,7 @@ let editingLineTarget = null;
 let switchTabCallback = null;
 let lastConfirmedOrder = null;
 let requestedLegacyStore = '';
+let historySearchQuery = '';
 
 function isPt() {
   return state.currentLanguage === 'pt';
@@ -514,6 +516,11 @@ export function bindTallyEvents(switchTab) {
     handleHistoryLineAction(e);
   });
   document.getElementById('btn-tally-edit-log')?.addEventListener('click', openEditLogModal);
+  document.getElementById('tally-hist-search')?.addEventListener('input', (e) => {
+    historySearchQuery = e.target.value || '';
+    renderHistoryView();
+  });
+  document.getElementById('btn-tally-reassign-day')?.addEventListener('click', handleReassignDayStore);
 
   const editModal = document.getElementById('tally-edit-line-modal');
   document.getElementById('btn-close-tally-edit')?.addEventListener('click', () => editModal?.close());
@@ -959,7 +966,7 @@ function renderOpenOrders() {
       <i class="fa-solid fa-utensils" style="margin-bottom:0.4rem; font-size:1.2rem; display:block;"></i>
       ${escapeHtml(
         isPt()
-          ? 'Nenhuma comanda aberta. Escaneie um produto ou clique em "+ Nova Mesa".'
+          ? 'Nenhum pedido aberto. Escaneie um produto ou clique em "+ Novo Pedido".'
           : 'No open orders. Scan a product or click "+ New Order".'
       )}
     </div>`;
@@ -981,7 +988,7 @@ function renderOpenOrders() {
   }
 
   const pt = isPt();
-  const tablePlaceholder = pt ? 'Mesa # / Cliente (opcional)' : 'Table # / Label (optional)';
+  const tablePlaceholder = pt ? 'Cliente / Mesa # (opcional)' : 'Customer / Table # (optional)';
   const confirmLabel = pt ? 'Confirmar Venda' : 'Confirm Sale';
   const activeText = pt ? 'Ativa · Bipe aqui' : 'Active · Scan here';
   const inactiveText = pt ? 'Toque para selecionar' : 'Tap to select';
@@ -1229,11 +1236,38 @@ function renderHistoryView() {
   setText('tally-hist-summary-unitemized', formatCurrency(recon.unitemized));
   setText('tally-hist-summary-reported', formatCurrency(recon.reported));
 
-  // Role-gated Retroactive Controls
+  // Role-gated Retroactive & Day Reassignment Controls
   const retroBox = document.getElementById('tally-retro-add-box');
   const editLogBtn = document.getElementById('btn-tally-edit-log');
   if (retroBox) retroBox.style.display = isManager ? 'block' : 'none';
   if (editLogBtn) editLogBtn.style.display = isManager ? 'inline-flex' : 'none';
+
+  const reassignBox = document.getElementById('tally-reassign-day-box');
+  const reassignTargetEl = document.getElementById('tally-reassign-target-store');
+  if (reassignBox && reassignTargetEl) {
+    const targetStores = (state.businesses || [])
+      .map((b) => (b.name || '').trim())
+      .filter((name) => name && name !== storeId);
+    const canReassign = isManager && lines.length > 0 && targetStores.length > 0;
+    reassignBox.style.display = canReassign ? 'flex' : 'none';
+    if (canReassign) {
+      const prevTarget = reassignTargetEl.value;
+      reassignTargetEl.innerHTML = targetStores
+        .map((name) => `<option value="${escapeHtml(name)}">${escapeHtml(name)}</option>`)
+        .join('');
+      if (prevTarget && targetStores.includes(prevTarget)) {
+        reassignTargetEl.value = prevTarget;
+      }
+    }
+  }
+
+  const histSearchEl = document.getElementById('tally-hist-search');
+  if (histSearchEl) {
+    histSearchEl.placeholder = isPt()
+      ? 'Buscar pedido, item, cliente/mesa ou pagamento...'
+      : 'Search order, item, customer/table, or payment...';
+    if (histSearchEl.value !== historySearchQuery) histSearchEl.value = historySearchQuery;
+  }
 
   if (isManager) {
     const retroItemSelect = document.getElementById('tally-retro-item');
@@ -1296,7 +1330,34 @@ function renderHistoryView() {
     orderMap.get(key).lines.push(line);
   }
 
-  linesList.innerHTML = Array.from(orderMap.values())
+  const q = historySearchQuery.trim().toLowerCase();
+  const orderGroups = Array.from(orderMap.values()).filter((group) => {
+    if (!q) return true;
+    const activeLines = group.lines.filter((l) => l.voided !== true);
+    const rep = activeLines[0] || group.lines[0] || {};
+    const shortCode = String(group.orderKey).slice(-6).toLowerCase();
+    const payLabel = rep.payment ? getPaymentMethodTranslation(rep.payment) : '';
+    const haystack = [
+      shortCode,
+      String(rep.tableNumber || ''),
+      stripRoleSuffix(rep.userName || ''),
+      rep.payment || '',
+      payLabel,
+      ...group.lines.map((l) => l.name || '')
+    ]
+      .join(' ')
+      .toLowerCase();
+    return haystack.includes(q);
+  });
+
+  if (orderGroups.length === 0) {
+    linesList.innerHTML = `<div style="text-align:center; color:var(--text-muted); padding:1rem; font-size:0.88rem;">${escapeHtml(
+      isPt() ? 'Nenhum pedido encontrado para esta busca.' : 'No orders match your search.'
+    )}</div>`;
+    return;
+  }
+
+  linesList.innerHTML = orderGroups
     .map((group) => {
       const activeLines = group.lines.filter((l) => l.voided !== true);
       const rep = activeLines[0] || group.lines[0];
@@ -1406,6 +1467,48 @@ function renderHistoryView() {
       `;
     })
     .join('');
+}
+
+async function handleReassignDayStore() {
+  const roleKind = normalizeUserRole(state.currentUser?.role);
+  if (roleKind !== 'admin' && roleKind !== 'partner') return;
+
+  const oldStoreId = getSelectedStoreId();
+  const newStoreId = (document.getElementById('tally-reassign-target-store')?.value || '').trim();
+  const dateIso = getHistoryDate();
+  const includeLedger = Boolean(document.getElementById('tally-reassign-include-ledger')?.checked);
+
+  if (!oldStoreId || !newStoreId || oldStoreId === newStoreId) {
+    showToast(isPt() ? 'Selecione outra loja de destino.' : 'Select a different destination store.', true);
+    return;
+  }
+
+  const msg = isPt()
+    ? `Reatribuir os pedidos de ${dateIso} de "${oldStoreId}" para "${newStoreId}"${includeLedger ? ' (incluindo Caixa Diário e Despesas desta data)' : ''}?`
+    : `Reassign ${dateIso} orders from "${oldStoreId}" to "${newStoreId}"${includeLedger ? ' (including Daily Sales and Expenses on this date)' : ''}?`;
+  if (!window.confirm(msg)) return;
+
+  showLoadingScreen(isPt() ? 'Reatribuindo dia para outra loja...' : 'Reassigning day to store...');
+  try {
+    const res = await reassignTallyDayStoreInDb({
+      oldStoreId,
+      newStoreId,
+      date: dateIso,
+      includeLedger
+    });
+    requestedLegacyStore = '';
+    subscribedKey = '';
+    showToast(
+      isPt()
+        ? `${res.movedLines} item(ns) movidos para "${newStoreId}"!`
+        : `Moved ${res.movedLines} line(s) to "${newStoreId}"!`
+    );
+    openTallyHistoryForDate(newStoreId, dateIso);
+  } catch (err) {
+    showToast('Error reassigning day: ' + err.message, true);
+  } finally {
+    hideLoadingScreen();
+  }
 }
 
 async function handleRetroAddLine() {

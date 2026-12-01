@@ -29,7 +29,7 @@
       <div class="brand">
         <div class="brand-icon"><i class="fa-solid fa-chart-line"></i></div>
         <div class="brand-name">Loja Finance</div>
-        <span id="header-version-pill" class="version-pill">v2.3.2</span>
+        <span id="header-version-pill" class="version-pill">v2.3.3</span>
       </div>
 
       <div class="user-info">
@@ -73,7 +73,7 @@
             </h2>
             <div style="display:flex; align-items:center; gap:0.5rem; flex-wrap:wrap;">
               <img id="tally-store-logo" class="tally-store-logo hidden" alt="Store Logo">
-              <select id="tally-store-select" style="width:auto; min-width:140px; padding:0.45rem 0.85rem; font-size:0.85rem;"></select>
+              <select id="tally-store-select" style="width:auto; min-width:160px; padding:0.55rem 0.95rem; font-size:1.05rem; font-weight:700;"></select>
               <div class="tally-view-switch" data-no-swipe="true">
                 <button id="btn-tally-view-order" type="button" class="tally-switch-btn active" data-i18n="tally_view_order">Novo Pedido</button>
                 <button id="btn-tally-view-history" type="button" class="tally-switch-btn" data-i18n="tally_view_history">Histórico / Editar</button>
@@ -122,7 +122,7 @@
                     <span id="tally-open-count" class="badge">0</span>
                   </h3>
                   <button id="btn-tally-new-order" type="button" class="btn-secondary" style="padding:0.4rem 0.75rem; font-size:0.82rem;">
-                    <i class="fa-solid fa-plus"></i> <span data-i18n="tally_new_order_btn">Nova Mesa</span>
+                    <i class="fa-solid fa-plus"></i> <span data-i18n="tally_new_order_btn">Novo Pedido</span>
                   </button>
                 </div>
 
@@ -222,7 +222,28 @@
               </table>
             </div>
 
-            <h4 style="font-family:var(--font-display); margin-bottom:0.65rem;" data-i18n="tally_events_title">Lançamentos do Dia</h4>
+            <!-- Socio/Admin Reassign Day to Another Store -->
+            <div id="tally-reassign-day-box" class="tally-reassign-bar" style="display:none;">
+              <strong style="font-size:0.86rem;">
+                <i class="fa-solid fa-right-left" style="color:var(--primary);"></i>
+                <span data-i18n="tally_reassign_title">Reatribuir pedidos deste dia para outra loja</span>
+              </strong>
+              <div style="display:flex; gap:0.5rem; flex-wrap:wrap; align-items:center;">
+                <select id="tally-reassign-target-store" style="flex:1; min-width:160px;"></select>
+                <label style="display:flex; align-items:center; gap:0.35rem; font-size:0.8rem; color:var(--text-secondary); cursor:pointer;">
+                  <input type="checkbox" id="tally-reassign-include-ledger" checked>
+                  <span data-i18n="tally_reassign_ledger">Mover também Caixa Diário e Despesas desta data</span>
+                </label>
+                <button id="btn-tally-reassign-day" type="button" class="btn-secondary" style="padding:0.48rem 0.9rem; font-size:0.84rem;">
+                  <i class="fa-solid fa-share"></i> <span data-i18n="tally_reassign_btn">Reatribuir Dia</span>
+                </button>
+              </div>
+            </div>
+
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:0.65rem; flex-wrap:wrap; margin-bottom:0.65rem;">
+              <h4 style="font-family:var(--font-display); margin:0;" data-i18n="tally_events_title">Lançamentos do Dia</h4>
+              <input type="search" id="tally-hist-search" placeholder="Buscar pedido, item, cliente/mesa ou pagamento..." style="max-width:320px; flex:1 1 200px;">
+            </div>
             <div id="tally-hist-lines-list" class="calc-container"></div>
           </div>
         </div>
@@ -725,11 +746,11 @@
           <div class="calc-container" style="margin-bottom:1.25rem;">
             <div class="calc-row">
               <span data-i18n="upd_current">Installed Version:</span>
-              <strong id="upd-current-ver">v2.3.2</strong>
+              <strong id="upd-current-ver">v2.3.3</strong>
             </div>
             <div class="calc-row">
               <span data-i18n="upd_latest">Latest on GitHub:</span>
-              <strong id="upd-latest-ver">v2.3.2</strong>
+              <strong id="upd-latest-ver">v2.3.3</strong>
             </div>
             <div class="calc-row">
               <label class="toggle-switch" for="pref-auto-update">

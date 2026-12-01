@@ -77,7 +77,8 @@ export async function fetchInitialConfigAndRoster() {
 
 export async function bootstrapFirstAdmin(adminName, rawPin) {
   const { db } = await initFirebase();
-  const pinHash = await sha256Hex(rawPin.trim());
+  const cleanPin = rawPin.trim();
+  const pinHash = await sha256Hex(cleanPin);
   const fullName = formatMemberNameWithRole(adminName, 'Admin');
 
   const batch = writeBatch(db);
@@ -90,6 +91,7 @@ export async function bootstrapFirstAdmin(adminName, rawPin) {
     role: 'Admin',
     equity: {},
     storeAssignment: 'All Stores',
+    pin: cleanPin,
     pinHash,
     salary: 0,
     payFrequency: 'None',
@@ -367,18 +369,21 @@ export async function saveTeamRosterToDb(roster) {
     }
   }
 
-  // Upsert current roster members (preserving existing pinHash unless a new PIN was entered)
+  // Upsert current roster members (preserving existing pin/pinHash unless a new PIN was entered)
   for (const m of roster) {
     const docRef = m.id ? doc(db, 'teamMembers', m.id) : doc(collection(db, 'teamMembers'));
+    let pin = (m.pin || '').toString().trim();
     let pinHash = m.pinHash || '';
     if (m.newPin && m.newPin.trim() !== '') {
-      pinHash = await sha256Hex(m.newPin.trim());
+      pin = m.newPin.trim();
+      pinHash = await sha256Hex(pin);
     }
     batch.set(docRef, {
       name: m.name || '',
       role: m.role || 'Employee',
       equity: m.role === 'Partner' ? m.equity || {} : {},
       storeAssignment: m.storeAssignment || 'All Stores',
+      pin,
       pinHash,
       salary: Number(m.salary) || 0,
       payFrequency: m.payFrequency || 'None',
@@ -1018,4 +1023,90 @@ export async function migrateStoreNameInDb(oldName, newName) {
 
   const migratedCount = await commitOpsInChunks(db, ops);
   return { migratedCount };
+}
+
+export async function reassignTallyDayStoreInDb({ oldStoreId, newStoreId, date, includeLedger = true }) {
+  const from = (oldStoreId || '').toString().trim();
+  const to = (newStoreId || '').toString().trim();
+  const cleanDate = (date || '').toString().trim();
+  if (!from || !to || !cleanDate || from === to) {
+    return { movedLines: 0, updatedDocs: 0 };
+  }
+
+  const { db } = await initFirebase();
+  const oldDayId = makeTallyDayId(from, cleanDate);
+  const newDayId = makeTallyDayId(to, cleanDate);
+  const nowIso = new Date().toISOString();
+  const ops = [];
+
+  const oldDayRef = doc(db, 'tallyDays', oldDayId);
+  const newDayRef = doc(db, 'tallyDays', newDayId);
+
+  const [oldLinesSnap, existingNewLinesSnap, editsSnap] = await Promise.all([
+    getDocs(collection(db, 'tallyDays', oldDayId, 'lines')),
+    getDocs(collection(db, 'tallyDays', newDayId, 'lines')),
+    getDocs(query(collection(db, 'tallyEdits'), where('dayId', '==', oldDayId)))
+  ]);
+
+  const mergedLineMap = new Map();
+  existingNewLinesSnap.docs.forEach((d) => mergedLineMap.set(d.id, d.data()));
+
+  oldLinesSnap.docs.forEach((ln) => {
+    const data = ln.data();
+    mergedLineMap.set(ln.id, data);
+    const targetLineRef = doc(db, 'tallyDays', newDayId, 'lines', ln.id);
+    ops.push((b) => b.set(targetLineRef, data, { merge: true }));
+    ops.push((b) => b.delete(ln.ref));
+  });
+
+  if (oldLinesSnap.size > 0 || existingNewLinesSnap.size > 0) {
+    const activeLines = Array.from(mergedLineMap.entries())
+      .map(([id, data]) => ({ id, ...data }))
+      .filter((l) => l.voided !== true);
+    const total = round2(
+      activeLines.reduce((acc, l) => acc + (Number(l.price) || 0) * (Number(l.qty) || 0), 0)
+    );
+    const itemCount = activeLines.reduce((acc, l) => acc + (Number(l.qty) || 0), 0);
+    const cardPixTotal = round2(
+      activeLines.reduce(
+        (acc, l) =>
+          acc + (l.payment === 'Card' || l.payment === 'PIX' ? (Number(l.price) || 0) * (Number(l.qty) || 0) : 0),
+        0
+      )
+    );
+    const orderCount = new Set(activeLines.map((l) => l.orderId || l.id)).size;
+
+    ops.push((b) =>
+      b.set(
+        newDayRef,
+        {
+          storeId: to,
+          date: cleanDate,
+          total,
+          itemCount,
+          orderCount,
+          cardPixTotal,
+          updatedAt: nowIso
+        },
+        { merge: true }
+      )
+    );
+  }
+  ops.push((b) => b.delete(oldDayRef));
+
+  editsSnap.docs.forEach((ed) => {
+    ops.push((b) => b.update(ed.ref, { dayId: newDayId, storeId: to }));
+  });
+
+  if (includeLedger) {
+    const [subSnap, expSnap] = await Promise.all([
+      getDocs(query(collection(db, 'dailySubmissions'), where('store', '==', from), where('date', '==', cleanDate))),
+      getDocs(query(collection(db, 'expenses'), where('store', '==', from), where('date', '==', cleanDate)))
+    ]);
+    subSnap.docs.forEach((d) => ops.push((b) => b.update(d.ref, { store: to })));
+    expSnap.docs.forEach((d) => ops.push((b) => b.update(d.ref, { store: to })));
+  }
+
+  const updatedDocs = await commitOpsInChunks(db, ops);
+  return { movedLines: oldLinesSnap.size, updatedDocs };
 }

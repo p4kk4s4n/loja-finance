@@ -540,14 +540,14 @@ dialog#receipt-modal { max-width: 720px; }
   grid-template-columns: repeat(auto-fill, minmax(195px, 1fr));
 }
 .tally-store-logo {
-  height: 32px;
+  height: 52px;
   width: auto;
-  max-width: 96px;
+  max-width: 160px;
   object-fit: contain;
-  border-radius: 6px;
+  border-radius: 8px;
   background: #ffffff;
   border: 1px solid var(--border);
-  padding: 2px 4px;
+  padding: 3px 6px;
 }
 .tally-store-logo.hidden {
   display: none;
@@ -1594,4 +1594,30 @@ dialog.menu-print-dialog {
 }
 .tally-hist-order-lines .tally-line-row {
   padding: 0.55rem 0.75rem;
+}
+
+/* v2.3.3 Admin PIN viewer & Per-day Store Reassignment */
+.pin-input-wrap {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+.pin-input-wrap .edit-member-pin {
+  min-width: 72px;
+  flex: 1 1 auto;
+}
+.btn-toggle-pin {
+  padding: 0.35rem 0.5rem;
+  font-size: 0.8rem;
+  flex-shrink: 0;
+}
+.tally-reassign-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  margin-bottom: 1rem;
+  background: var(--input-bg);
+  border: 1px dashed var(--primary);
+  border-radius: var(--radius-sm);
+  padding: 0.75rem 0.9rem;
 }
