@@ -1,14 +1,18 @@
 // Printable Categorized Barcode Menu Generator (Formats A, B, C, 4-7 cols + @media print sheet)
 import { state } from './state.js';
 import {
+  buildWhatsAppLink,
   escapeHtml,
   formatCurrency,
   getCategoryAccentColor,
   normalizeBarcode,
+  normalizeSocialUrl,
   showToast,
   sortCategoriesCanonical
 } from './utils.js';
 import { renderBarcodeSvg } from './barcode-svg.js';
+import { renderQrSvg } from './qr-svg.js';
+import { loadZXingLibrary } from './scanner.js';
 import { fetchStoreBrandingFromDb } from './db.js';
 
 let printState = {
@@ -16,8 +20,10 @@ let printState = {
   format: 'a',
   orientation: 'portrait',
   density: 'normal',
+  docTitle: 'cardapio',
   showBarcodes: true,
   showPrices: true,
+  showQr: true,
   largeBarcodes: false,
   selectedCategories: null // null = all categories selected
 };
@@ -53,6 +59,7 @@ export function buildPrintableMenuHtml({
   storeId = '',
   items = [],
   branding = {},
+  business = {},
   options = {},
   lang = 'pt'
 } = {}) {
@@ -61,8 +68,10 @@ export function buildPrintableMenuHtml({
   const format = validFormats.includes(options.format) ? options.format : 'a';
   const orientation = options.orientation === 'landscape' ? 'landscape' : 'portrait';
   const density = options.density === 'super' ? 'super' : 'normal';
+  const docTitle = ['cardapio', 'catalogo', 'precos'].includes(options.docTitle) ? options.docTitle : 'cardapio';
   const showBarcodes = options.showBarcodes !== false;
   const showPrices = options.showPrices !== false;
+  const showQr = options.showQr !== false;
   const largeBarcodes = Boolean(options.largeBarcodes);
   const selectedCats = options.selectedCategories;
 
@@ -85,13 +94,43 @@ export function buildPrintableMenuHtml({
     : '';
   const subtitleText = (branding?.menuSubtitle || '').trim();
   const subtitleHtml = subtitleText ? `<p class="pmenu-subtitle">${escapeHtml(subtitleText)}</p>` : '';
+
+  const addressText = (business?.address || '').trim();
+  const phoneText = (business?.phone || '').trim();
+  const contactParts = [];
+  if (addressText) contactParts.push(escapeHtml(addressText));
+  if (phoneText) contactParts.push(`WhatsApp: ${escapeHtml(phoneText)}`);
+  const contactHtml = contactParts.length
+    ? `<div class="pmenu-contact">${contactParts.join(' &middot; ')}</div>`
+    : '';
+
+  const baseDocLabel =
+    docTitle === 'catalogo'
+      ? pt ? 'Catálogo de Produtos' : 'Product Catalog'
+      : docTitle === 'precos'
+        ? pt ? 'Lista de Preços' : 'Price List'
+        : pt ? 'Cardápio' : 'Menu';
   const docLabel = showBarcodes
-    ? pt
-      ? 'Cardápio & Códigos de Barras'
-      : 'Menu & Barcode Directory'
-    : pt
-      ? 'Cardápio'
-      : 'Menu';
+    ? `${baseDocLabel} & ${pt ? 'Códigos de Barras' : 'Barcodes'}`
+    : baseDocLabel;
+
+  let qrRowHtml = '';
+  if (showQr) {
+    const qrEntries = [
+      { label: 'WhatsApp', url: buildWhatsAppLink(phoneText) },
+      { label: 'Instagram', url: normalizeSocialUrl('instagram', business?.instagram) },
+      { label: 'Facebook', url: normalizeSocialUrl('facebook', business?.facebook) },
+      { label: pt ? 'Site' : 'Website', url: normalizeSocialUrl('website', business?.website) }
+    ]
+      .map((entry) => ({ ...entry, svg: entry.url ? renderQrSvg(entry.url) : '' }))
+      .filter((entry) => entry.svg);
+
+    if (qrEntries.length > 0) {
+      qrRowHtml = `<div class="pmenu-qr-row">${qrEntries
+        .map((e) => `<figure class="pmenu-qr">${e.svg}<figcaption>${escapeHtml(e.label)}</figcaption></figure>`)
+        .join('')}</div>`;
+    }
+  }
 
   const headerHtml = `
     <header class="pmenu-header pmenu-header--bar">
@@ -100,9 +139,13 @@ export function buildPrintableMenuHtml({
         <div>
           <h1 class="pmenu-store">${escapeHtml(storeId || 'Loja')}</h1>
           ${subtitleHtml}
+          ${contactHtml}
         </div>
       </div>
-      <div class="pmenu-tag">${escapeHtml(docLabel)}</div>
+      <div class="pmenu-header-right">
+        <div class="pmenu-tag">${escapeHtml(docLabel)}</div>
+        ${qrRowHtml}
+      </div>
     </header>
   `;
 
@@ -294,6 +337,17 @@ export function bindMenuPrintEvents() {
     renderMenuPrintModal();
   });
 
+  document.getElementById('print-opt-title')?.addEventListener('change', (e) => {
+    const val = e.target.value;
+    printState.docTitle = ['cardapio', 'catalogo', 'precos'].includes(val) ? val : 'cardapio';
+    renderMenuPrintModal();
+  });
+
+  document.getElementById('print-opt-qr')?.addEventListener('change', (e) => {
+    printState.showQr = Boolean(e.target.checked);
+    renderMenuPrintModal();
+  });
+
   document.getElementById('btn-print-menu-now')?.addEventListener('click', () => {
     syncPrintOrientationStyle(printState.orientation);
     const html = getCurrentMenuHtml();
@@ -305,16 +359,20 @@ export function bindMenuPrintEvents() {
 }
 
 function getCurrentMenuHtml() {
+  const business = (state.businesses || []).find((b) => (b?.name || '').trim() === printState.storeId) || {};
   return buildPrintableMenuHtml({
     storeId: printState.storeId,
     items: state.menuItems || [],
     branding: state.storeBranding?.[printState.storeId] || {},
+    business,
     options: {
       format: printState.format,
       orientation: printState.orientation,
       density: printState.density,
+      docTitle: printState.docTitle,
       showBarcodes: printState.showBarcodes,
       showPrices: printState.showPrices,
+      showQr: printState.showQr,
       largeBarcodes: printState.largeBarcodes,
       selectedCategories: printState.selectedCategories
     },
@@ -330,14 +388,18 @@ export function renderMenuPrintModal() {
 
   const orientSel = document.getElementById('print-opt-orientation');
   const densitySel = document.getElementById('print-opt-density');
+  const titleSel = document.getElementById('print-opt-title');
   if (orientSel) orientSel.value = printState.orientation;
   if (densitySel) densitySel.value = printState.density;
+  if (titleSel) titleSel.value = printState.docTitle;
 
   const barChk = document.getElementById('print-opt-barcodes');
   const priceChk = document.getElementById('print-opt-prices');
+  const qrChk = document.getElementById('print-opt-qr');
   const largeChk = document.getElementById('print-opt-large');
   if (barChk) barChk.checked = printState.showBarcodes;
   if (priceChk) priceChk.checked = printState.showPrices;
+  if (qrChk) qrChk.checked = printState.showQr;
   if (largeChk) {
     largeChk.checked = printState.largeBarcodes;
     largeChk.disabled = !printState.showBarcodes;
@@ -383,6 +445,14 @@ export async function openMenuPrintModal(storeId) {
 
   const modal = document.getElementById('menu-print-modal');
   if (modal && !modal.open) modal.showModal();
+
+  loadZXingLibrary()
+    .then(() => {
+      if (modal?.open && printState.storeId === cleanStore) {
+        renderMenuPrintModal();
+      }
+    })
+    .catch(() => {});
 
   if (!state.storeBranding?.[cleanStore]) {
     try {

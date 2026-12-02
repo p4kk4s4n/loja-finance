@@ -727,3 +727,25 @@ export function findOrphanedStoreNames({
   (rawExpenses || []).forEach((e) => check(e?.store));
   return Array.from(orphans).sort((a, b) => a.localeCompare(b));
 }
+
+export function normalizeSocialUrl(kind, raw) {
+  const s = (raw ?? '').toString().trim();
+  if (!s) return '';
+  if (/^https?:\/\//i.test(s)) return s;
+  if (kind === 'instagram') {
+    const clean = s.replace(/^@+/, '').replace(/^instagram\.com\//i, '').replace(/^\/+/, '');
+    return clean ? `https://instagram.com/${clean}` : '';
+  }
+  if (kind === 'facebook') {
+    const clean = s.replace(/^@+/, '').replace(/^(?:fb\.com|facebook\.com)\//i, '').replace(/^\/+/, '');
+    return clean ? `https://facebook.com/${clean}` : '';
+  }
+  return `https://${s.replace(/^\/+/, '')}`;
+}
+
+export function buildWhatsAppLink(phone) {
+  const digits = (phone ?? '').toString().replace(/\D/g, '');
+  if (digits.length < 10) return '';
+  const normalized = digits.length === 10 || digits.length === 11 ? `55${digits}` : digits;
+  return `https://wa.me/${normalized}`;
+}

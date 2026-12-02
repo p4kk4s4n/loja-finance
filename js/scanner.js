@@ -133,7 +133,7 @@ export function createWedgeScanner({
   };
 }
 
-function loadZXingLibrary() {
+export function loadZXingLibrary() {
   if (window.ZXing) return Promise.resolve(window.ZXing);
   if (zxingLoadPromise) return zxingLoadPromise;
 

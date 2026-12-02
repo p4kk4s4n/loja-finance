@@ -990,6 +990,41 @@ dialog.menu-print-dialog {
   color: #4b5563;
   margin: 2px 0 0;
 }
+.pmenu-contact {
+  font-size: 10pt;
+  color: #374151;
+  margin-top: 2px;
+}
+.pmenu-header-right {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+}
+.pmenu-qr-row {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.pmenu-qr {
+  margin: 0;
+  text-align: center;
+  width: 22mm;
+}
+.pmenu-qr-svg {
+  width: 22mm;
+  height: 22mm;
+  display: block;
+}
+.pmenu-qr figcaption {
+  font-size: 7pt;
+  font-weight: 600;
+  color: #111827;
+  margin-top: 2px;
+  line-height: 1.1;
+}
 .pmenu-tag {
   font-size: 0.78rem;
   font-weight: 700;

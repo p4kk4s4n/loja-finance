@@ -22,7 +22,9 @@ import {
   computeOpenOrderTotal,
   formatCnpj,
   isValidCnpj,
-  findOrphanedStoreNames
+  findOrphanedStoreNames,
+  normalizeSocialUrl,
+  buildWhatsAppLink
 } from '../js/utils.js';
 import { isNewerVersion, detectGithubRepoFromUrl } from '../js/updater.js';
 import {
@@ -341,4 +343,15 @@ test('formatCnpj, isValidCnpj, and findOrphanedStoreNames validate CNPJ and dete
     tallyDays: [{ storeId: 'Sua Loja', date: '2026-11-28' }]
   });
   assert.deepEqual(orphans, ['Sua Loja']);
+});
+
+test('normalizeSocialUrl and buildWhatsAppLink normalize handles and BR WhatsApp numbers', () => {
+  assert.equal(normalizeSocialUrl('instagram', '@loja'), 'https://instagram.com/loja');
+  assert.equal(normalizeSocialUrl('instagram', 'https://instagram.com/minhaloja'), 'https://instagram.com/minhaloja');
+  assert.equal(normalizeSocialUrl('facebook', 'minhapagina'), 'https://facebook.com/minhapagina');
+  assert.equal(normalizeSocialUrl('website', 'loja.com.br'), 'https://loja.com.br');
+  assert.equal(normalizeSocialUrl('instagram', '   '), '');
+  assert.equal(buildWhatsAppLink('(11) 98765-4321'), 'https://wa.me/5511987654321');
+  assert.equal(buildWhatsAppLink('+55 11 98765-4321'), 'https://wa.me/5511987654321');
+  assert.equal(buildWhatsAppLink('12345'), '');
 });

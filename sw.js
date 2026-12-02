@@ -1,4 +1,4 @@
-const APP_VERSION = '2.3.3';
+const APP_VERSION = '2.4.0';
 const CACHE_NAME = `loja-finance-v${APP_VERSION}`;
 
 const APP_SHELL_ASSETS = [
@@ -16,6 +16,7 @@ const APP_SHELL_ASSETS = [
   './js/state.js',
   './js/utils.js',
   './js/barcode-svg.js',
+  './js/qr-svg.js',
   './js/i18n.js',
   './js/auth.js',
   './js/db.js',

@@ -416,8 +416,11 @@ export function renderSettingsBusinesses() {
         <div class="form-grid" style="gap:0.5rem;">
           <input type="text" id="set-biz-legal-${idx}" value="${escapeHtml(biz.legalName || '')}" placeholder="${escapeHtml(pt ? 'Razão Social (para Cupom)' : 'Legal Name')}">
           <input type="text" id="set-biz-ie-${idx}" value="${escapeHtml(biz.ie || '')}" placeholder="${escapeHtml(pt ? 'Inscrição Estadual (opcional)' : 'State Reg. / IE (optional)')}">
-          <input type="text" id="set-biz-addr-${idx}" value="${escapeHtml(biz.address || '')}" placeholder="${escapeHtml(pt ? 'Endereço completo (para Cupom)' : 'Full Address')}">
-          <input type="text" id="set-biz-phone-${idx}" value="${escapeHtml(biz.phone || '')}" placeholder="${escapeHtml(pt ? 'Telefone / WhatsApp' : 'Phone / WhatsApp')}">
+          <input type="text" id="set-biz-addr-${idx}" value="${escapeHtml(biz.address || '')}" placeholder="${escapeHtml(pt ? 'Endereço completo (para Cupom / Impressão)' : 'Full Address')}">
+          <input type="text" id="set-biz-phone-${idx}" value="${escapeHtml(biz.phone || '')}" placeholder="${escapeHtml(pt ? 'Telefone / WhatsApp (com DDD)' : 'Phone / WhatsApp')}">
+          <input type="text" id="set-biz-instagram-${idx}" value="${escapeHtml(biz.instagram || '')}" placeholder="Instagram (@usuario ou link)">
+          <input type="text" id="set-biz-facebook-${idx}" value="${escapeHtml(biz.facebook || '')}" placeholder="${escapeHtml(pt ? 'Facebook (página ou link)' : 'Facebook (page or link)')}">
+          <input type="text" id="set-biz-website-${idx}" value="${escapeHtml(biz.website || '')}" placeholder="${escapeHtml(pt ? 'Site / Link (iFood, Linktree, Maps...)' : 'Website / Link (iFood, Maps...)')}">
         </div>
         <input type="text" id="set-biz-streams-${idx}" value="${escapeHtml(biz.streams)}" placeholder="Comma separated streams: Stone, Rede, PIX">
       </div>
@@ -482,8 +485,11 @@ async function saveBusinessesData() {
     const ie = document.getElementById(`set-biz-ie-${idx}`)?.value.trim() || '';
     const address = document.getElementById(`set-biz-addr-${idx}`)?.value.trim() || '';
     const phone = document.getElementById(`set-biz-phone-${idx}`)?.value.trim() || '';
+    const instagram = document.getElementById(`set-biz-instagram-${idx}`)?.value.trim() || '';
+    const facebook = document.getElementById(`set-biz-facebook-${idx}`)?.value.trim() || '';
+    const website = document.getElementById(`set-biz-website-${idx}`)?.value.trim() || '';
     if (n) {
-      newBiz.push({ name: n, streams: s, cnpj, legalName, ie, address, phone });
+      newBiz.push({ name: n, streams: s, cnpj, legalName, ie, address, phone, instagram, facebook, website });
       if (origName && origName !== n) renames.push([origName, n]);
     }
   });
