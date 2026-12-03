@@ -749,3 +749,229 @@ export function buildWhatsAppLink(phone) {
   const normalized = digits.length === 10 || digits.length === 11 ? `55${digits}` : digits;
   return `https://wa.me/${normalized}`;
 }
+
+export function computeTallyBreakdown(lines = []) {
+  let plates27Qty = 0;
+  let plates22Qty = 0;
+  let comidaTotal = 0;
+  let drinksTotal = 0;
+  let docesTotal = 0;
+  let otherTotal = 0;
+
+  for (const line of lines || []) {
+    if (!line || line.voided === true) continue;
+    const qty = Number(line.qty) || 0;
+    if (qty <= 0) continue;
+    const price = round2(Number(line.price) || 0);
+    const sub = round2(price * qty);
+    const catKey = normalizeCategoryKey(line.category);
+    const isPlateName = /\bprato\b/i.test(String(line.name || ''));
+
+    if (catKey === 'comida' || (!catKey && isPlateName)) {
+      comidaTotal += sub;
+      if (price === 27) plates27Qty += qty;
+      else if (price === 22) plates22Qty += qty;
+    } else if (['bebidas', 'cervejas', 'pinga', 'pingas'].includes(catKey)) {
+      drinksTotal += sub;
+    } else if (catKey === 'doces') {
+      docesTotal += sub;
+    } else {
+      otherTotal += sub;
+    }
+  }
+
+  return {
+    plates27Qty: Math.round(plates27Qty),
+    plates22Qty: Math.round(plates22Qty),
+    comidaTotal: round2(comidaTotal),
+    drinksTotal: round2(drinksTotal),
+    docesTotal: round2(docesTotal),
+    otherTotal: round2(otherTotal)
+  };
+}
+
+export function sanitizeSheetCell(val) {
+  if (typeof val === 'number') return Number.isFinite(val) ? val : 0;
+  const str = String(val ?? '');
+  return /^[=+\-@\t\r]/.test(str) ? `'${str}` : str;
+}
+
+export function buildUnifiedSheetsLedgerRows({
+  submissions = [],
+  expenses = [],
+  tallyDays = [],
+  storeFilter = 'All Stores'
+} = {}) {
+  const filter = (storeFilter || 'All Stores').toString().trim();
+  const isAll = !filter || filter === 'All Stores';
+  const matchesStore = (st) => isAll || (st || 'Store 1').toString().trim() === filter;
+
+  const header = [
+    'Date',
+    'Store',
+    'Type',
+    'Category / Stream',
+    'Signed Amount (R$)',
+    'Order Tally Total (R$)',
+    'R$27 Plates (Qty)',
+    'R$22 Plates (Qty)',
+    'Food (R$)',
+    'Drinks / Beer / Spirits (R$)',
+    'Sweets (R$)',
+    'Remainder (R$)',
+    'Payment Method',
+    'Employee',
+    'Submitter',
+    'Description / Notes',
+    'Timestamp'
+  ];
+
+  const dayMap = new Map();
+  const getDayBucket = (store, date) => {
+    const st = (store || 'Store 1').toString().trim();
+    const dt = (date || '').toString().trim();
+    const key = `${st}||${dt}`;
+    let b = dayMap.get(key);
+    if (!b) {
+      b = {
+        store: st,
+        date: dt,
+        subs: [],
+        manualNet: 0,
+        tallyTotal: 0,
+        plates27Qty: 0,
+        plates22Qty: 0,
+        comidaTotal: 0,
+        drinksTotal: 0,
+        docesTotal: 0,
+        otherTotal: 0
+      };
+      dayMap.set(key, b);
+    }
+    return b;
+  };
+
+  for (const r of submissions || []) {
+    if (!r || !r.date || !matchesStore(r.store)) continue;
+    const b = getDayBucket(r.store, r.date);
+    b.subs.push(r);
+    b.manualNet = round2(b.manualNet + getSignedSubmissionAmount(r.entryType, parseFlexibleNumber(r.amount) || 0));
+  }
+
+  for (const td of tallyDays || []) {
+    if (!td || !td.date) continue;
+    const st = (td.storeId || td.store || '').toString().trim();
+    if (!st || !matchesStore(st)) continue;
+    const b = getDayBucket(st, td.date);
+    b.tallyTotal = round2(b.tallyTotal + (Number(td.total) || 0));
+    b.plates27Qty += Math.round(Number(td.plates27Qty) || 0);
+    b.plates22Qty += Math.round(Number(td.plates22Qty) || 0);
+    b.comidaTotal = round2(b.comidaTotal + (Number(td.comidaTotal) || 0));
+    b.drinksTotal = round2(b.drinksTotal + (Number(td.drinksTotal) || 0));
+    b.docesTotal = round2(b.docesTotal + (Number(td.docesTotal) || 0));
+    b.otherTotal = round2(b.otherTotal + (Number(td.otherTotal) || 0));
+  }
+
+  const entries = [];
+  const blankDaily = ['', '', '', '', '', '', ''];
+
+  for (const b of dayMap.values()) {
+    const eff = getEffectiveDaySales(b.manualNet, b.tallyTotal);
+    const surplus = eff.tally > 0 ? round2(Math.max(0, eff.tally - eff.manual)) : 0;
+    const comida = round2(b.comidaTotal);
+    const drinks = round2(b.drinksTotal);
+    const doces = round2(b.docesTotal);
+    const remainder = round2(Math.max(0, eff.reported - comida - drinks - doces));
+    const dailyCols = [
+      eff.tally,
+      b.plates27Qty,
+      b.plates22Qty,
+      comida,
+      drinks,
+      doces,
+      remainder
+    ];
+
+    let attachedDaily = false;
+    for (const r of b.subs) {
+      const signed = getSignedSubmissionAmount(r.entryType, parseFlexibleNumber(r.amount) || 0);
+      const cols = !attachedDaily ? dailyCols : blankDaily;
+      attachedDaily = true;
+      entries.push({
+        date: b.date,
+        store: b.store,
+        rank: 0,
+        row: [
+          sanitizeSheetCell(b.date),
+          sanitizeSheetCell(b.store),
+          'Sale',
+          sanitizeSheetCell(r.entryType || ''),
+          signed,
+          ...cols,
+          sanitizeSheetCell(r.entryType || ''),
+          '',
+          sanitizeSheetCell(stripRoleSuffix(r.submitter || '')),
+          sanitizeSheetCell(r.notes || ''),
+          sanitizeSheetCell(r.timestamp || '')
+        ]
+      });
+    }
+
+    if (surplus > 0) {
+      const cols = !attachedDaily ? dailyCols : blankDaily;
+      attachedDaily = true;
+      entries.push({
+        date: b.date,
+        store: b.store,
+        rank: 1,
+        row: [
+          sanitizeSheetCell(b.date),
+          sanitizeSheetCell(b.store),
+          'Tally Surplus',
+          'Tally (> Manual Close)',
+          surplus,
+          ...cols,
+          'Order Tally',
+          '',
+          'System',
+          'Surplus Order Tally > Manual Close',
+          sanitizeSheetCell(`${b.date}T23:59:59Z`)
+        ]
+      });
+    }
+  }
+
+  for (const e of expenses || []) {
+    if (!e || !e.date || !matchesStore(e.store)) continue;
+    const st = (e.store || 'Store 1').toString().trim();
+    const amt = round2(Math.abs(parseFlexibleNumber(e.amount) || 0));
+    entries.push({
+      date: e.date,
+      store: st,
+      rank: 2,
+      row: [
+        sanitizeSheetCell(e.date),
+        sanitizeSheetCell(st),
+        'Expense',
+        sanitizeSheetCell(e.category || ''),
+        -amt,
+        ...blankDaily,
+        sanitizeSheetCell(e.paymentMethod || ''),
+        sanitizeSheetCell(e.employeeName || ''),
+        sanitizeSheetCell(stripRoleSuffix(e.submitter || '')),
+        sanitizeSheetCell(e.description || ''),
+        sanitizeSheetCell(e.timestamp || '')
+      ]
+    });
+  }
+
+  entries.sort((a, b) => {
+    const dc = (a.date || '').localeCompare(b.date || '');
+    if (dc !== 0) return dc;
+    const sc = (a.store || '').localeCompare(b.store || '');
+    if (sc !== 0) return sc;
+    return a.rank - b.rank;
+  });
+
+  return [header, ...entries.map((e) => e.row)];
+}

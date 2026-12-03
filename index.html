@@ -29,7 +29,7 @@
       <div class="brand">
         <div class="brand-icon"><i class="fa-solid fa-chart-line"></i></div>
         <div class="brand-name">Loja Finance</div>
-        <span id="header-version-pill" class="version-pill">v2.4.0</span>
+        <span id="header-version-pill" class="version-pill">v2.4.1</span>
       </div>
 
       <div class="user-info">
@@ -487,6 +487,22 @@
           </div>
         </div>
 
+        <div class="glass-card" id="dashboard-breakdown-card" style="margin-top:1.5rem;">
+          <div class="glass-card-header" style="flex-wrap:wrap; gap:0.65rem;">
+            <h3 class="glass-card-title">
+              <i class="fa-solid fa-chart-bar" style="color:var(--primary);"></i>
+              <span data-i18n="dash_breakdown_title">Vendas Diárias por Categoria &amp; Pratos</span>
+            </h3>
+            <div id="dashboard-breakdown-pills" style="display:flex; gap:0.4rem; flex-wrap:wrap;"></div>
+          </div>
+          <div style="position:relative; height:270px; width:100%;">
+            <canvas id="category-breakdown-chart"></canvas>
+          </div>
+          <div style="position:relative; height:185px; width:100%; margin-top:1rem;">
+            <canvas id="plates-histogram-chart"></canvas>
+          </div>
+        </div>
+
         <div class="glass-card" id="dashboard-portfolio-card" style="margin-top:1.5rem;">
           <div class="glass-card-header">
             <h3 class="glass-card-title"><i class="fa-solid fa-briefcase" style="color:var(--primary);"></i> <span data-i18n="port_title">Macro-Portfolio Performance</span></h3>
@@ -746,11 +762,11 @@
           <div class="calc-container" style="margin-bottom:1.25rem;">
             <div class="calc-row">
               <span data-i18n="upd_current">Installed Version:</span>
-              <strong id="upd-current-ver">v2.4.0</strong>
+              <strong id="upd-current-ver">v2.4.1</strong>
             </div>
             <div class="calc-row">
               <span data-i18n="upd_latest">Latest on GitHub:</span>
-              <strong id="upd-latest-ver">v2.4.0</strong>
+              <strong id="upd-latest-ver">v2.4.1</strong>
             </div>
             <div class="calc-row">
               <label class="toggle-switch" for="pref-auto-update">
@@ -957,6 +973,16 @@
               <div class="form-group">
                 <label for="set-google-client-id">Google OAuth Client ID (For Manual Sync)</label>
                 <input type="text" id="set-google-client-id" placeholder="xxxx.apps.googleusercontent.com">
+              </div>
+              <div class="form-group">
+                <label for="set-sheets-tab-name">Target Google Sheet Tab Name</label>
+                <input type="text" id="set-sheets-tab-name" placeholder="LojaFinance_Data">
+              </div>
+              <div class="form-group">
+                <label for="set-sheets-store-filter">Store Filter for Sheets Sync</label>
+                <select id="set-sheets-store-filter">
+                  <option value="All Stores">All Stores</option>
+                </select>
               </div>
               <div class="form-grid-full" style="display:flex; justify-content:flex-end; gap:0.75rem; flex-wrap:wrap;">
                 <button id="btn-sync-sheets-now" type="button" class="btn-secondary">

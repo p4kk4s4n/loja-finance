@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import { initializeApp, cert } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
 import { google } from 'googleapis';
-import { doesMemberMatchPayday } from '../js/utils.js';
+import { doesMemberMatchPayday, computeTallyBreakdown, buildUnifiedSheetsLedgerRows } from '../js/utils.js';
 
 function loadJsonEnv(envName) {
   const val = process.env[envName];
@@ -79,10 +79,14 @@ async function runPayroll(db) {
 }
 
 async function syncToGoogleSheets(db) {
-  const spreadsheetId = process.env.SPREADSHEET_ID;
+  const aiDoc = await db.collection('config').doc('ai').get();
+  const aiCfg = aiDoc.exists ? aiDoc.data() : {};
+  const spreadsheetId = process.env.SPREADSHEET_ID || aiCfg.spreadsheetId || '';
+  const tabName = (aiCfg.sheetsTabName || 'LojaFinance_Data').toString().trim() || 'LojaFinance_Data';
+  const storeFilter = (aiCfg.sheetsStoreFilter || 'All Stores').toString().trim() || 'All Stores';
   const gsCred = loadJsonEnv('GOOGLE_SHEETS_CREDENTIALS') || loadJsonEnv('FIREBASE_SERVICE_ACCOUNT');
   if (!spreadsheetId || !gsCred) {
-    console.log('Google Sheets sync skipped (SPREADSHEET_ID not configured).');
+    console.log('Google Sheets sync skipped (SPREADSHEET_ID or credentials not configured).');
     return;
   }
 
@@ -92,86 +96,60 @@ async function syncToGoogleSheets(db) {
   });
   const sheets = google.sheets({ version: 'v4', auth });
 
-  const [storesDoc, teamSnap, subsSnap, expSnap] = await Promise.all([
-    db.collection('config').doc('stores').get(),
-    db.collection('teamMembers').get(),
+  const [subsSnap, expSnap, tallySnap] = await Promise.all([
     db.collection('dailySubmissions').orderBy('date', 'asc').get(),
-    db.collection('expenses').orderBy('date', 'asc').get()
+    db.collection('expenses').orderBy('date', 'asc').get(),
+    db.collection('tallyDays').orderBy('date', 'asc').get()
   ]);
 
-  const stores = storesDoc.exists ? storesDoc.data().items || [] : [];
-  const bizValues = [['Name', 'PaymentStreams'], ...stores.map((b) => [b.name, b.streams])];
+  const submissions = subsSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+  const expenses = expSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+  const tallyDays = tallySnap.docs.map((d) => ({ id: d.id, ...d.data() }));
 
-  const teamValues = [
-    ['Name', 'Role', 'Equity Matrix', 'StoreAssignment', 'PIN Hash', 'Salary', 'Pay Frequency', 'Pay Day'],
-    ...teamSnap.docs.map((d) => {
-      const m = d.data();
-      return [
-        m.name || '',
-        m.role || '',
-        JSON.stringify(m.equity || {}),
-        m.storeAssignment || 'All Stores',
-        m.pinHash ? '[HASHED]' : '',
-        m.salary || 0,
-        m.payFrequency || 'None',
-        m.payDay ?? ''
-      ];
-    })
-  ];
+  // Backfill any historical tallyDays missing category/plate breakdown
+  for (const td of tallyDays) {
+    if (Number(td.total) > 0 && !td.breakdownVersion) {
+      const linesSnap = await db.collection('tallyDays').doc(td.id).collection('lines').get();
+      const lines = linesSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      const bd = computeTallyBreakdown(lines);
+      Object.assign(td, bd, { breakdownVersion: 1 });
+      await db.collection('tallyDays').doc(td.id).set({ ...bd, breakdownVersion: 1 }, { merge: true });
+    }
+  }
 
-  const dailyValues = [
-    ['Timestamp', 'Date', 'Store', 'Submitter', 'Entry Type', 'Amount (R$)', 'Receipt Link', 'Notes / Expenses'],
-    ...subsSnap.docs.map((d) => {
-      const r = d.data();
-      return [
-        r.timestamp || '',
-        r.date || '',
-        r.store || '',
-        r.submitter || '',
-        r.entryType || '',
-        r.amount || 0,
-        r.legacyLink || (r.receiptId ? `firestore:receipts/${r.receiptId}` : ''),
-        r.notes || ''
-      ];
-    })
-  ];
+  const values = buildUnifiedSheetsLedgerRows({
+    submissions,
+    expenses,
+    tallyDays,
+    storeFilter
+  });
 
-  const expValues = [
-    ['Date', 'Store', 'Submitter', 'Category', 'Amount (R$)', 'Payment Method', 'Description', 'Receipt Link', 'Timestamp'],
-    ...expSnap.docs.map((d) => {
-      const e = d.data();
-      return [
-        e.date || '',
-        e.store || '',
-        e.submitter || '',
-        e.category || '',
-        e.amount || 0,
-        e.paymentMethod || '',
-        e.description || '',
-        e.legacyLink || (e.receiptId ? `firestore:receipts/${e.receiptId}` : ''),
-        e.timestamp || ''
-      ];
-    })
-  ];
-
-  const overwriteTab = async (range, values) => {
-    await sheets.spreadsheets.values.clear({ spreadsheetId, range });
-    await sheets.spreadsheets.values.update({
+  // Auto-create target tab if missing (never touches existing tabs)
+  const meta = await sheets.spreadsheets.get({
+    spreadsheetId,
+    fields: 'sheets.properties.title'
+  });
+  const exists = (meta.data.sheets || []).some((s) => s?.properties?.title === tabName);
+  if (!exists) {
+    await sheets.spreadsheets.batchUpdate({
       spreadsheetId,
-      range,
-      valueInputOption: 'USER_ENTERED',
-      requestBody: { values }
+      requestBody: {
+        requests: [{ addSheet: { properties: { title: tabName } } }]
+      }
     });
-  };
+  }
 
-  await Promise.all([
-    overwriteTab('Businesses!A:B', bizValues),
-    overwriteTab('TeamMembers!A:H', teamValues),
-    overwriteTab('DailySubmissions!A:H', dailyValues),
-    overwriteTab('Expenses!A:I', expValues)
-  ]);
+  const safeTab = `'${tabName.replace(/'/g, "''")}'`;
+  const range = `${safeTab}!A:Q`;
+  await sheets.spreadsheets.values.clear({ spreadsheetId, range });
+  await sheets.spreadsheets.values.update({
+    spreadsheetId,
+    range,
+    valueInputOption: 'USER_ENTERED',
+    requestBody: { values }
+  });
 
-  console.log('Google Sheets snapshot backup complete.');
+  console.log(`Google Sheets sync complete: tab "${tabName}" (${values.length - 1} rows, store="${storeFilter}").`);
 }
 
 async function main() {

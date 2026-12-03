@@ -24,7 +24,10 @@ import {
   isValidCnpj,
   findOrphanedStoreNames,
   normalizeSocialUrl,
-  buildWhatsAppLink
+  buildWhatsAppLink,
+  computeTallyBreakdown,
+  sanitizeSheetCell,
+  buildUnifiedSheetsLedgerRows
 } from '../js/utils.js';
 import { isNewerVersion, detectGithubRepoFromUrl } from '../js/updater.js';
 import {
@@ -354,4 +357,76 @@ test('normalizeSocialUrl and buildWhatsAppLink normalize handles and BR WhatsApp
   assert.equal(buildWhatsAppLink('(11) 98765-4321'), 'https://wa.me/5511987654321');
   assert.equal(buildWhatsAppLink('+55 11 98765-4321'), 'https://wa.me/5511987654321');
   assert.equal(buildWhatsAppLink('12345'), '');
+});
+
+test('computeTallyBreakdown categorizes plates R$27/R$22 and sums category R$ buckets', () => {
+  const bd = computeTallyBreakdown([
+    { name: 'Prato de Bife', category: 'Comida', price: 27, qty: 2, voided: false },
+    { name: 'Prato de Frango', category: 'Comida', price: 22, qty: 3, voided: false },
+    { name: 'Pastel', category: 'Comida', price: 10, qty: 1, voided: false },
+    { name: 'Heineken 600ml', category: 'Cervejas', price: 15, qty: 2, voided: false },
+    { name: 'Coca-Cola', category: 'Bebidas', price: 8, qty: 1, voided: false },
+    { name: 'Cachaça', category: 'Pinga', price: 6, qty: 2, voided: false },
+    { name: 'Brigadeiro', category: 'Doces', price: 5, qty: 4, voided: false },
+    { name: 'Red Bull', category: 'Energéticas', price: 14, qty: 1, voided: false },
+    { name: 'Prato Estornado', category: 'Comida', price: 27, qty: 5, voided: true }
+  ]);
+  assert.equal(bd.plates27Qty, 2);
+  assert.equal(bd.plates22Qty, 3);
+  assert.equal(bd.comidaTotal, 130); // 54 + 66 + 10
+  assert.equal(bd.drinksTotal, 50); // 30 + 8 + 12
+  assert.equal(bd.docesTotal, 20);
+  assert.equal(bd.otherTotal, 14);
+});
+
+test('sanitizeSheetCell escapes leading formula characters and preserves numbers', () => {
+  assert.equal(sanitizeSheetCell('=SUM(A1)'), "'=SUM(A1)");
+  assert.equal(sanitizeSheetCell('+123'), "'+123");
+  assert.equal(sanitizeSheetCell('-note'), "'-note");
+  assert.equal(sanitizeSheetCell('@cmd'), "'@cmd");
+  assert.equal(sanitizeSheetCell(42.5), 42.5);
+  assert.equal(sanitizeSheetCell('Normal note'), 'Normal note');
+});
+
+test('buildUnifiedSheetsLedgerRows emits English ledger with zero double-counting', () => {
+  const rows = buildUnifiedSheetsLedgerRows({
+    submissions: [
+      { date: '2026-12-01', store: 'Porteira Velha', submitter: 'Ana (Employee)', entryType: 'Stone', amount: 620, notes: 'Terminal', timestamp: '2026-12-01T22:00Z' },
+      { date: '2026-12-01', store: 'Porteira Velha', submitter: 'Ana (Employee)', entryType: 'Cash In', amount: 280, notes: 'Cash', timestamp: '2026-12-01T22:01Z' },
+      { date: '2026-12-02', store: 'Porteira Velha', submitter: 'Ana (Employee)', entryType: 'Stone', amount: 400, notes: 'Terminal', timestamp: '2026-12-02T22:00Z' }
+    ],
+    tallyDays: [
+      { storeId: 'Porteira Velha', date: '2026-12-01', total: 850, plates27Qty: 12, plates22Qty: 8, comidaTotal: 500, drinksTotal: 260, docesTotal: 40, otherTotal: 50 },
+      { storeId: 'Porteira Velha', date: '2026-12-02', total: 540, plates27Qty: 10, plates22Qty: 5, comidaTotal: 380, drinksTotal: 120, docesTotal: 20, otherTotal: 20 },
+      { storeId: 'SL Utilidades', date: '2026-12-02', total: 100, plates27Qty: 0, plates22Qty: 0, comidaTotal: 0, drinksTotal: 0, docesTotal: 0, otherTotal: 100 }
+    ],
+    expenses: [
+      { date: '2026-12-01', store: 'Porteira Velha', submitter: 'Boss (Admin)', category: 'Salaries', amount: 150, paymentMethod: 'PIX', employeeName: 'João', description: '=Payroll', timestamp: '2026-12-01T22:15Z' }
+    ],
+    storeFilter: 'Porteira Velha'
+  });
+
+  // Header + 2 sales (Dec 1) + 1 expense (Dec 1) + 1 sale (Dec 2) + 1 Tally Surplus (Dec 2) = 6 rows
+  assert.equal(rows.length, 6);
+  assert.equal(rows[0][0], 'Date');
+  assert.equal(rows[0][4], 'Signed Amount (R$)');
+  assert.equal(rows[0][6], 'R$27 Plates (Qty)');
+
+  const dataRows = rows.slice(1);
+  const netProfitSum = dataRows.reduce((s, r) => s + Number(r[4] || 0), 0);
+  // Day 1 rev max(900,850)=900; Day 2 rev max(400,540)=540; Exp=150 -> Net = 1290
+  assert.equal(netProfitSum, 1290);
+
+  // Day 1 first row holds daily breakdown including Remainder = 900 - 500 - 260 - 40 = 100
+  assert.equal(dataRows[0][5], 850);
+  assert.equal(dataRows[0][6], 12);
+  assert.equal(dataRows[0][11], 100);
+  // Second sale row of Day 1 keeps daily breakdown columns blank to prevent double-counting
+  assert.equal(dataRows[1][5], '');
+  // Expense row sanitizes leading '=' formula
+  assert.equal(dataRows[2][13], 'João');
+  assert.equal(dataRows[2][15], "'=Payroll");
+  // Day 2 adds Tally Surplus = 140
+  assert.equal(dataRows[4][2], 'Tally Surplus');
+  assert.equal(dataRows[4][4], 140);
 });

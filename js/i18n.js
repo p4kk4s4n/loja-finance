@@ -158,6 +158,7 @@ export const translations = {
     txt_invalid_splits: 'A soma da divisão dos sócios deve ser exatamente 100%.',
     txt_no_partners_warning: 'Nenhum Sócio configurado',
     txt_valid_splits: 'Divisão de Sócios: 100% OK',
+    dash_breakdown_title: 'Vendas Diárias por Categoria & Pratos',
 
     login_title: 'Loja Finance',
     login_subtitle: 'Digite seu PIN para acessar',
@@ -414,6 +415,7 @@ export const translations = {
     txt_invalid_splits: 'Partner splits must sum to exactly 100%.',
     txt_no_partners_warning: 'No Partners configured',
     txt_valid_splits: 'Partner Splits: 100% OK',
+    dash_breakdown_title: 'Daily Category & Plates Breakdown',
 
     login_title: 'Loja Finance',
     login_subtitle: 'Enter your PIN to access',

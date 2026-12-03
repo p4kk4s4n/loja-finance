@@ -329,6 +329,11 @@ export function populateStoreDropdowns() {
   if (expStore) expStore.innerHTML = optionsHTML;
   if (dashFilter) dashFilter.innerHTML = `<option value="All Stores">${escapeHtml(t('opt_all_stores', 'All Stores'))}</option>${optionsHTML}`;
   if (newMemberStore) newMemberStore.innerHTML = `<option value="All Stores">${escapeHtml(t('opt_all_stores', 'All Stores'))}</option>${optionsHTML}`;
+  const sheetsStoreFilter = document.getElementById('set-sheets-store-filter');
+  if (sheetsStoreFilter) {
+    sheetsStoreFilter.innerHTML = `<option value="All Stores">All Stores</option>${optionsHTML}`;
+    sheetsStoreFilter.value = state.sheetsConfig?.sheetsStoreFilter || 'All Stores';
+  }
 
   const lockedStore =
     state.currentUser?.storeAssignment && state.currentUser.storeAssignment !== 'All Stores'
@@ -866,10 +871,14 @@ export function renderIntegrationInputs() {
   const modEl = document.getElementById('set-gemini-model');
   const sheetIdEl = document.getElementById('set-spreadsheet-id');
   const clientIdEl = document.getElementById('set-google-client-id');
+  const tabNameEl = document.getElementById('set-sheets-tab-name');
+  const sheetsStoreEl = document.getElementById('set-sheets-store-filter');
   if (gemEl) gemEl.value = state.aiApiKey || '';
   if (modEl) modEl.value = state.aiModel || DEFAULT_GEMINI_MODEL;
   if (sheetIdEl) sheetIdEl.value = state.sheetsConfig?.spreadsheetId || '';
   if (clientIdEl) clientIdEl.value = state.sheetsConfig?.googleClientId || '';
+  if (tabNameEl) tabNameEl.value = state.sheetsConfig?.sheetsTabName || 'LojaFinance_Data';
+  if (sheetsStoreEl) sheetsStoreEl.value = state.sheetsConfig?.sheetsStoreFilter || 'All Stores';
 }
 
 async function handleTestGeminiApi() {
@@ -927,12 +936,22 @@ async function saveIntegrations() {
   const geminiModel = document.getElementById('set-gemini-model')?.value.trim() || DEFAULT_GEMINI_MODEL;
   const spreadsheetId = document.getElementById('set-spreadsheet-id')?.value.trim() || '';
   const googleClientId = document.getElementById('set-google-client-id')?.value.trim() || '';
+  const sheetsTabName = document.getElementById('set-sheets-tab-name')?.value.trim() || 'LojaFinance_Data';
+  const sheetsStoreFilter = document.getElementById('set-sheets-store-filter')?.value.trim() || 'All Stores';
 
   showLoadingScreen('Saving integration settings...');
   try {
-    await saveIntegrationConfigToDb({ geminiApiKey, geminiModel, spreadsheetId, googleClientId });
+    await saveIntegrationConfigToDb({
+      geminiApiKey,
+      geminiModel,
+      spreadsheetId,
+      googleClientId,
+      sheetsTabName,
+      sheetsStoreFilter
+    });
     state.aiApiKey = geminiApiKey;
     state.aiModel = geminiModel;
+    state.sheetsConfig = { spreadsheetId, googleClientId, sheetsTabName, sheetsStoreFilter };
     try {
       localStorage.setItem('loja_gemini_key', geminiApiKey);
       localStorage.setItem('loja_gemini_model', geminiModel);

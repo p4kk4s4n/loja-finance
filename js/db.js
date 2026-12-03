@@ -26,7 +26,8 @@ import {
   groupExpenseDocs,
   makeTallyDayId,
   normalizeBarcode,
-  round2
+  round2,
+  computeTallyBreakdown
 } from './utils.js';
 
 const DEFAULT_STORES = [
@@ -146,7 +147,9 @@ export async function subscribeRealtimeData(callbacks = {}) {
       state.aiModel = data.geminiModel || '';
       state.sheetsConfig = {
         spreadsheetId: data.spreadsheetId || '',
-        googleClientId: data.googleClientId || ''
+        googleClientId: data.googleClientId || '',
+        sheetsTabName: data.sheetsTabName || 'LojaFinance_Data',
+        sheetsStoreFilter: data.sheetsStoreFilter || 'All Stores'
       };
       callbacks.onConfigUpdated?.();
     }
@@ -341,7 +344,14 @@ export async function saveCategoriesToDb(categories) {
   await setDoc(doc(db, 'config', 'categories'), { items: categories });
 }
 
-export async function saveIntegrationConfigToDb({ geminiApiKey, geminiModel, spreadsheetId, googleClientId }) {
+export async function saveIntegrationConfigToDb({
+  geminiApiKey,
+  geminiModel,
+  spreadsheetId,
+  googleClientId,
+  sheetsTabName,
+  sheetsStoreFilter
+}) {
   const { db } = await initFirebase();
   await setDoc(
     doc(db, 'config', 'ai'),
@@ -350,6 +360,8 @@ export async function saveIntegrationConfigToDb({ geminiApiKey, geminiModel, spr
       geminiModel: geminiModel || '',
       spreadsheetId: spreadsheetId || '',
       googleClientId: googleClientId || '',
+      sheetsTabName: (sheetsTabName || '').trim() || 'LojaFinance_Data',
+      sheetsStoreFilter: (sheetsStoreFilter || '').trim() || 'All Stores',
       updatedAt: new Date().toISOString()
     },
     { merge: true }
@@ -637,6 +649,7 @@ export async function addTallyOrderToDb({
     });
   });
 
+  const bdDelta = computeTallyBreakdown(lines);
   const cardPixDelta = payment === 'Card' || payment === 'PIX' ? orderTotal : 0;
   batch.set(
     dayRef,
@@ -647,6 +660,12 @@ export async function addTallyOrderToDb({
       itemCount: increment(orderQty),
       orderCount: increment(1),
       cardPixTotal: increment(cardPixDelta),
+      plates27Qty: increment(bdDelta.plates27Qty),
+      plates22Qty: increment(bdDelta.plates22Qty),
+      comidaTotal: increment(bdDelta.comidaTotal),
+      drinksTotal: increment(bdDelta.drinksTotal),
+      docesTotal: increment(bdDelta.docesTotal),
+      otherTotal: increment(bdDelta.otherTotal),
       updatedAt: nowIso
     },
     { merge: true }
@@ -698,6 +717,7 @@ export async function addRetroactiveTallyLineToDb({
     retroactive: true
   });
 
+  const bdDelta = computeTallyBreakdown([{ ...item, price, qty: cleanQty }]);
   batch.set(
     dayRef,
     {
@@ -706,6 +726,12 @@ export async function addRetroactiveTallyLineToDb({
       total: increment(deltaTotal),
       itemCount: increment(cleanQty),
       cardPixTotal: increment(cardPixDelta),
+      plates27Qty: increment(bdDelta.plates27Qty),
+      plates22Qty: increment(bdDelta.plates22Qty),
+      comidaTotal: increment(bdDelta.comidaTotal),
+      drinksTotal: increment(bdDelta.drinksTotal),
+      docesTotal: increment(bdDelta.docesTotal),
+      otherTotal: increment(bdDelta.otherTotal),
       updatedAt: nowIso
     },
     { merge: true }
@@ -755,21 +781,27 @@ export async function voidTallyLineInDb({ storeId, date, lineId, userId = '', us
       voidedAt: nowIso
     });
 
-    tx.set(
-      dayRef,
-      {
-        storeId,
-        date,
-        total: Math.max(0, round2((Number(dayData.total) || 0) - lineAmount)),
-        itemCount: Math.max(0, (Number(dayData.itemCount) || 0) - qty),
-        cardPixTotal: Math.max(
-          0,
-          round2((Number(dayData.cardPixTotal) || 0) - (isCardPix ? lineAmount : 0))
-        ),
-        updatedAt: nowIso
-      },
-      { merge: true }
-    );
+    const oldBd = computeTallyBreakdown([lineData]);
+    const dayPatch = {
+      storeId,
+      date,
+      total: Math.max(0, round2((Number(dayData.total) || 0) - lineAmount)),
+      itemCount: Math.max(0, (Number(dayData.itemCount) || 0) - qty),
+      cardPixTotal: Math.max(
+        0,
+        round2((Number(dayData.cardPixTotal) || 0) - (isCardPix ? lineAmount : 0))
+      ),
+      updatedAt: nowIso
+    };
+    if (dayData.breakdownVersion) {
+      dayPatch.plates27Qty = Math.max(0, (Number(dayData.plates27Qty) || 0) - oldBd.plates27Qty);
+      dayPatch.plates22Qty = Math.max(0, (Number(dayData.plates22Qty) || 0) - oldBd.plates22Qty);
+      dayPatch.comidaTotal = Math.max(0, round2((Number(dayData.comidaTotal) || 0) - oldBd.comidaTotal));
+      dayPatch.drinksTotal = Math.max(0, round2((Number(dayData.drinksTotal) || 0) - oldBd.drinksTotal));
+      dayPatch.docesTotal = Math.max(0, round2((Number(dayData.docesTotal) || 0) - oldBd.docesTotal));
+      dayPatch.otherTotal = Math.max(0, round2((Number(dayData.otherTotal) || 0) - oldBd.otherTotal));
+    }
+    tx.set(dayRef, dayPatch, { merge: true });
 
     tx.set(editRef, {
       dayId,
@@ -837,21 +869,28 @@ export async function editTallyLineInDb({ storeId, date, lineId, newQty, newItem
       editedAt: nowIso
     });
 
-    tx.set(
-      dayRef,
-      {
-        storeId,
-        date,
-        total: Math.max(0, round2((Number(dayData.total) || 0) + totalDiff)),
-        itemCount: Math.max(0, (Number(dayData.itemCount) || 0) + qtyDiff),
-        cardPixTotal: Math.max(
-          0,
-          round2((Number(dayData.cardPixTotal) || 0) + (isCardPix ? totalDiff : 0))
-        ),
-        updatedAt: nowIso
-      },
-      { merge: true }
-    );
+    const oldBd = computeTallyBreakdown([lineData]);
+    const newBd = computeTallyBreakdown([{ ...lineData, itemId: nextItemId, name: nextName, category: nextCategory, price: nextPrice, qty: cleanQty }]);
+    const dayPatch = {
+      storeId,
+      date,
+      total: Math.max(0, round2((Number(dayData.total) || 0) + totalDiff)),
+      itemCount: Math.max(0, (Number(dayData.itemCount) || 0) + qtyDiff),
+      cardPixTotal: Math.max(
+        0,
+        round2((Number(dayData.cardPixTotal) || 0) + (isCardPix ? totalDiff : 0))
+      ),
+      updatedAt: nowIso
+    };
+    if (dayData.breakdownVersion) {
+      dayPatch.plates27Qty = Math.max(0, (Number(dayData.plates27Qty) || 0) - oldBd.plates27Qty + newBd.plates27Qty);
+      dayPatch.plates22Qty = Math.max(0, (Number(dayData.plates22Qty) || 0) - oldBd.plates22Qty + newBd.plates22Qty);
+      dayPatch.comidaTotal = Math.max(0, round2((Number(dayData.comidaTotal) || 0) - oldBd.comidaTotal + newBd.comidaTotal));
+      dayPatch.drinksTotal = Math.max(0, round2((Number(dayData.drinksTotal) || 0) - oldBd.drinksTotal + newBd.drinksTotal));
+      dayPatch.docesTotal = Math.max(0, round2((Number(dayData.docesTotal) || 0) - oldBd.docesTotal + newBd.docesTotal));
+      dayPatch.otherTotal = Math.max(0, round2((Number(dayData.otherTotal) || 0) - oldBd.otherTotal + newBd.otherTotal));
+    }
+    tx.set(dayRef, dayPatch, { merge: true });
 
     tx.set(editRef, {
       dayId,
@@ -1075,6 +1114,7 @@ export async function reassignTallyDayStoreInDb({ oldStoreId, newStoreId, date, 
       )
     );
     const orderCount = new Set(activeLines.map((l) => l.orderId || l.id)).size;
+    const bd = computeTallyBreakdown(activeLines);
 
     ops.push((b) =>
       b.set(
@@ -1086,6 +1126,8 @@ export async function reassignTallyDayStoreInDb({ oldStoreId, newStoreId, date, 
           itemCount,
           orderCount,
           cardPixTotal,
+          ...bd,
+          breakdownVersion: 1,
           updatedAt: nowIso
         },
         { merge: true }
@@ -1109,4 +1151,36 @@ export async function reassignTallyDayStoreInDb({ oldStoreId, newStoreId, date, 
 
   const updatedDocs = await commitOpsInChunks(db, ops);
   return { movedLines: oldLinesSnap.size, updatedDocs };
+}
+
+export async function backfillMissingTallyBreakdowns(tallyDays = [], persistToDb = false) {
+  const targets = (tallyDays || []).filter((td) => td && td.id && Number(td.total) > 0 && !td.breakdownVersion);
+  if (targets.length === 0) return 0;
+
+  const { db } = await initFirebase();
+  let updated = 0;
+
+  for (let i = 0; i < targets.length; i += 10) {
+    const chunk = targets.slice(i, i + 10);
+    await Promise.all(
+      chunk.map(async (td) => {
+        try {
+          const snap = await getDocs(collection(db, 'tallyDays', td.id, 'lines'));
+          const lines = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+          const bd = computeTallyBreakdown(lines);
+          Object.assign(td, bd, { breakdownVersion: 1 });
+          const stateMatch = (state.tallyDays || []).find((s) => s.id === td.id);
+          if (stateMatch && stateMatch !== td) {
+            Object.assign(stateMatch, bd, { breakdownVersion: 1 });
+          }
+          if (persistToDb) {
+            await setDoc(doc(db, 'tallyDays', td.id), { ...bd, breakdownVersion: 1 }, { merge: true });
+          }
+          updated++;
+        } catch (_) {}
+      })
+    );
+  }
+
+  return updated;
 }

@@ -1,6 +1,7 @@
 // CSV offline export & optional Admin-only Google Identity Services OAuth sync to Google Sheets
 import { state } from './state.js';
 import {
+  buildUnifiedSheetsLedgerRows,
   getScopedLedgerData,
   getSignedSubmissionAmount,
   hideLoadingScreen,
@@ -9,6 +10,7 @@ import {
   showToast,
   stripRoleSuffix
 } from './utils.js';
+import { backfillMissingTallyBreakdowns } from './db.js';
 
 export function exportHistoryCSV() {
   const pt = state.currentLanguage === 'pt';
@@ -103,6 +105,33 @@ function getOAuthAccessToken(clientId) {
   });
 }
 
+async function ensureSheetTabExists(spreadsheetId, token, tabName) {
+  const metaUrl = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}?fields=sheets.properties.title`;
+  const metaRes = await fetch(metaUrl, {
+    headers: { Authorization: `Bearer ${token}` }
+  });
+  if (!metaRes.ok) {
+    const err = await metaRes.json().catch(() => ({}));
+    throw new Error(err.error?.message || `Failed to inspect spreadsheet (${metaRes.status})`);
+  }
+  const meta = await metaRes.json();
+  const exists = (meta.sheets || []).some((s) => s?.properties?.title === tabName);
+  if (exists) return;
+
+  const batchUrl = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}:batchUpdate`;
+  const addRes = await fetch(batchUrl, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      requests: [{ addSheet: { properties: { title: tabName } } }]
+    })
+  });
+  if (!addRes.ok) {
+    const err = await addRes.json().catch(() => ({}));
+    throw new Error(err.error?.message || `Failed to create tab "${tabName}" (${addRes.status})`);
+  }
+}
+
 async function writeSheetRange(spreadsheetId, token, range, values) {
   const clearUrl = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}/values/${encodeURIComponent(range)}:clear`;
   await fetch(clearUrl, {
@@ -127,7 +156,12 @@ export async function syncSnapshotToGoogleSheets() {
     showToast('Admin access required.', true);
     return;
   }
-  const { spreadsheetId, googleClientId } = state.sheetsConfig || {};
+  const cfg = state.sheetsConfig || {};
+  const spreadsheetId = (document.getElementById('set-spreadsheet-id')?.value || cfg.spreadsheetId || '').trim();
+  const googleClientId = (document.getElementById('set-google-client-id')?.value || cfg.googleClientId || '').trim();
+  const tabName = (document.getElementById('set-sheets-tab-name')?.value || cfg.sheetsTabName || 'LojaFinance_Data').trim() || 'LojaFinance_Data';
+  const storeFilter = (document.getElementById('set-sheets-store-filter')?.value || cfg.sheetsStoreFilter || 'All Stores').trim() || 'All Stores';
+
   if (!spreadsheetId || !googleClientId) {
     showToast(
       state.currentLanguage === 'pt'
@@ -143,44 +177,24 @@ export async function syncSnapshotToGoogleSheets() {
     await loadGisScript();
     const token = await getOAuthAccessToken(googleClientId);
 
-    const bizRows = [['Name', 'PaymentStreams'], ...state.businesses.map((b) => [b.name, b.streams])];
+    await backfillMissingTallyBreakdowns(state.tallyDays || [], true);
 
-    const dailyRows = [
-      ['Timestamp', 'Date', 'Store', 'Submitter', 'Entry Type', 'Amount (R$)', 'Receipt Link', 'Notes / Expenses'],
-      ...state.rawSubmissions.map((r) => [
-        r.timestamp || '',
-        r.date || '',
-        r.store || '',
-        r.submitter || '',
-        r.entryType || '',
-        Number(r.amount) || 0,
-        r.legacyLink || (r.receiptId ? `firestore:receipts/${r.receiptId}` : ''),
-        r.notes || ''
-      ])
-    ];
+    const rows = buildUnifiedSheetsLedgerRows({
+      submissions: state.rawSubmissions || [],
+      expenses: state.rawExpenses || [],
+      tallyDays: state.tallyDays || [],
+      storeFilter
+    });
 
-    const expenseRows = [
-      ['Date', 'Store', 'Submitter', 'Category', 'Amount (R$)', 'Payment Method', 'Description', 'Receipt Link', 'Timestamp'],
-      ...state.rawExpenses.map((e) => [
-        e.date || '',
-        e.store || '',
-        e.submitter || '',
-        e.category || '',
-        Number(e.amount) || 0,
-        e.paymentMethod || '',
-        e.description || '',
-        e.legacyLink || (e.receiptId ? `firestore:receipts/${e.receiptId}` : ''),
-        e.timestamp || ''
-      ])
-    ];
+    await ensureSheetTabExists(spreadsheetId, token, tabName);
+    const safeTab = `'${tabName.replace(/'/g, "''")}'`;
+    await writeSheetRange(spreadsheetId, token, `${safeTab}!A:Q`, rows);
 
-    await Promise.all([
-      writeSheetRange(spreadsheetId, token, 'Businesses!A:B', bizRows),
-      writeSheetRange(spreadsheetId, token, 'DailySubmissions!A:H', dailyRows),
-      writeSheetRange(spreadsheetId, token, 'Expenses!A:I', expenseRows)
-    ]);
-
-    showToast(state.currentLanguage === 'pt' ? 'Planilha Google sincronizada!' : 'Google Sheet synced successfully!');
+    showToast(
+      state.currentLanguage === 'pt'
+        ? `Aba "${tabName}" sincronizada (${rows.length - 1} registros)!`
+        : `Tab "${tabName}" synced (${rows.length - 1} rows)!`
+    );
   } catch (err) {
     showToast('Sheets Sync Failed: ' + err.message, true);
   } finally {

@@ -7,12 +7,14 @@ import {
   hideLoadingScreen,
   parseFlexibleNumber,
   reconcileLedgerRevenue,
+  round2,
   showLoadingScreen,
   showToast,
-  stripRoleSuffix
+  stripRoleSuffix,
+  normalizeUserRole
 } from './utils.js';
 import { getCategoryTranslation, getPaymentMethodTranslation, t } from './i18n.js';
-import { getReceiptDataUrl } from './db.js';
+import { getReceiptDataUrl, backfillMissingTallyBreakdowns } from './db.js';
 import { renderDynamicStreams, calculateLiveTotal } from './ui-sales.js';
 import { addExpenseLine, calculateExpenseTotal, toggleItemizedMode } from './ui-expenses.js';
 import { exportHistoryCSV } from './sheets-export.js';
@@ -20,6 +22,9 @@ import { openTallyHistoryForDate } from './ui-tally.js';
 
 let dashboardChartInstance = null;
 let portfolioChartInstance = null;
+let categoryChartInstance = null;
+let platesChartInstance = null;
+const attemptedBackfillIds = new Set();
 
 export function bindDashboardEvents(switchTab) {
   document.getElementById('time-filter')?.addEventListener('change', renderDashboard);
@@ -153,8 +158,23 @@ export function renderDashboard() {
 
   renderPartnerSharesList(netProfit, bizProfit, scoped.visiblePartners);
   renderDashboardChart(rev.dateRevenue, filteredExpenses);
+  renderCategoryAndPlatesHistograms(rev.dailyBreakdown, filteredTallyDays);
   renderPortfolioChart(rev.bizRevenue, filteredExpenses, scoped.visibleBusinesses);
   renderHistoryTables(filteredSubmissions, filteredExpenses, rev.dailyBreakdown, filteredTallyDays);
+
+  const missingBreakdowns = (filteredTallyDays || []).filter(
+    (td) => td && td.id && Number(td.total) > 0 && !td.breakdownVersion && !attemptedBackfillIds.has(td.id)
+  );
+  if (missingBreakdowns.length > 0) {
+    missingBreakdowns.forEach((td) => attemptedBackfillIds.add(td.id));
+    const roleKind = normalizeUserRole(state.currentUser?.role);
+    const persist = roleKind === 'admin' || roleKind === 'partner';
+    backfillMissingTallyBreakdowns(missingBreakdowns, persist)
+      .then((count) => {
+        if (count > 0) renderDashboard();
+      })
+      .catch(() => {});
+  }
 }
 
 function renderPartnerSharesList(netProfit, bizProfit, partners) {
@@ -295,6 +315,155 @@ function renderDashboardChart(dateRevenue, expenses) {
     },
     options: getChartThemeOptions()
   });
+}
+
+function renderCategoryAndPlatesHistograms(dailyBreakdown = [], filteredTallyDays = []) {
+  const pt = state.currentLanguage === 'pt';
+  const catCanvas = document.getElementById('category-breakdown-chart');
+  const platesCanvas = document.getElementById('plates-histogram-chart');
+  const pillsEl = document.getElementById('dashboard-breakdown-pills');
+  if (categoryChartInstance) {
+    categoryChartInstance.destroy();
+    categoryChartInstance = null;
+  }
+  if (platesChartInstance) {
+    platesChartInstance.destroy();
+    platesChartInstance = null;
+  }
+
+  const dayMap = new Map();
+  const getDay = (date) => {
+    const dt = (date || '').toString().trim();
+    if (!dayMap.has(dt)) {
+      dayMap.set(dt, {
+        reported: 0,
+        comida: 0,
+        drinks: 0,
+        doces: 0,
+        plates27: 0,
+        plates22: 0
+      });
+    }
+    return dayMap.get(dt);
+  };
+
+  for (const row of dailyBreakdown || []) {
+    if (!row || !row.date) continue;
+    getDay(row.date).reported = round2(getDay(row.date).reported + (Number(row.reported) || 0));
+  }
+
+  for (const td of filteredTallyDays || []) {
+    if (!td || !td.date) continue;
+    const d = getDay(td.date);
+    d.comida = round2(d.comida + (Number(td.comidaTotal) || 0));
+    d.drinks = round2(d.drinks + (Number(td.drinksTotal) || 0));
+    d.doces = round2(d.doces + (Number(td.docesTotal) || 0));
+    d.plates27 += Math.round(Number(td.plates27Qty) || 0);
+    d.plates22 += Math.round(Number(td.plates22Qty) || 0);
+  }
+
+  const labels = Array.from(dayMap.keys()).filter(Boolean).sort();
+  const comidaData = [];
+  const drinksData = [];
+  const docesData = [];
+  const remainderData = [];
+  const p27Data = [];
+  const p22Data = [];
+
+  let sumComida = 0;
+  let sumDrinks = 0;
+  let sumDoces = 0;
+  let sumRemainder = 0;
+  let sumP27 = 0;
+  let sumP22 = 0;
+
+  for (const dt of labels) {
+    const d = dayMap.get(dt);
+    const rem = round2(Math.max(0, d.reported - d.comida - d.drinks - d.doces));
+    comidaData.push(d.comida);
+    drinksData.push(d.drinks);
+    docesData.push(d.doces);
+    remainderData.push(rem);
+    p27Data.push(d.plates27);
+    p22Data.push(d.plates22);
+
+    sumComida = round2(sumComida + d.comida);
+    sumDrinks = round2(sumDrinks + d.drinks);
+    sumDoces = round2(sumDoces + d.doces);
+    sumRemainder = round2(sumRemainder + rem);
+    sumP27 += d.plates27;
+    sumP22 += d.plates22;
+  }
+
+  if (pillsEl) {
+    pillsEl.innerHTML = [
+      `<span class="badge">${escapeHtml(pt ? 'Comida' : 'Food')}: <strong>${formatCurrency(sumComida)}</strong></span>`,
+      `<span class="badge">${escapeHtml(pt ? 'Bebidas/Cerv./Pinga' : 'Drinks/Beer/Spirits')}: <strong>${formatCurrency(sumDrinks)}</strong></span>`,
+      `<span class="badge">${escapeHtml(pt ? 'Doces' : 'Sweets')}: <strong>${formatCurrency(sumDoces)}</strong></span>`,
+      `<span class="badge">${escapeHtml(pt ? 'Restante' : 'Remainder')}: <strong>${formatCurrency(sumRemainder)}</strong></span>`,
+      `<span class="badge">${escapeHtml(pt ? 'Pratos R$27' : 'R$27 Plates')}: <strong>${sumP27}</strong></span>`,
+      `<span class="badge">${escapeHtml(pt ? 'Pratos R$22' : 'R$22 Plates')}: <strong>${sumP22}</strong></span>`
+    ].join('');
+  }
+
+  if (typeof Chart === 'undefined') return;
+  const baseOpts = getChartThemeOptions();
+
+  if (catCanvas) {
+    categoryChartInstance = new Chart(catCanvas, {
+      type: 'bar',
+      data: {
+        labels,
+        datasets: [
+          { label: pt ? 'Comida (R$)' : 'Food (R$)', data: comidaData, backgroundColor: '#d97706', stack: 'rev' },
+          { label: pt ? 'Bebidas / Cervejas / Pingas (R$)' : 'Drinks / Beer / Spirits (R$)', data: drinksData, backgroundColor: '#0284c7', stack: 'rev' },
+          { label: pt ? 'Doces (R$)' : 'Sweets (R$)', data: docesData, backgroundColor: '#db2777', stack: 'rev' },
+          { label: pt ? 'Restante (R$)' : 'Remainder (R$)', data: remainderData, backgroundColor: '#64748b', stack: 'rev' }
+        ]
+      },
+      options: {
+        ...baseOpts,
+        scales: {
+          x: { ...baseOpts.scales.x, stacked: true },
+          y: { ...baseOpts.scales.y, stacked: true }
+        }
+      }
+    });
+  }
+
+  if (platesCanvas) {
+    platesChartInstance = new Chart(platesCanvas, {
+      type: 'bar',
+      data: {
+        labels,
+        datasets: [
+          { label: pt ? 'Pratos R$27 (Qtd)' : 'R$27 Plates (Qty)', data: p27Data, backgroundColor: '#16a34a', stack: 'plates' },
+          { label: pt ? 'Pratos R$22 (Qtd)' : 'R$22 Plates (Qty)', data: p22Data, backgroundColor: '#0d9488', stack: 'plates' }
+        ]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: {
+          legend: baseOpts.plugins.legend,
+          tooltip: {
+            callbacks: {
+              label: (ctx) => `${ctx.dataset.label}: ${ctx.parsed?.y ?? 0}`
+            }
+          }
+        },
+        scales: {
+          x: { ...baseOpts.scales.x, stacked: true },
+          y: {
+            stacked: true,
+            beginAtZero: true,
+            ticks: { color: baseOpts.scales.y.ticks.color, precision: 0, stepSize: 1 },
+            grid: baseOpts.scales.y.grid
+          }
+        }
+      }
+    });
+  }
 }
 
 function renderPortfolioChart(bizRevenue, expenses, visibleBusinesses = state.businesses) {
