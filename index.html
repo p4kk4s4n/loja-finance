@@ -29,7 +29,7 @@
       <div class="brand">
         <div class="brand-icon"><i class="fa-solid fa-chart-line"></i></div>
         <div class="brand-name">Loja Finance</div>
-        <span id="header-version-pill" class="version-pill">v2.4.1</span>
+        <span id="header-version-pill" class="version-pill">v2.4.2</span>
       </div>
 
       <div class="user-info">
@@ -304,6 +304,32 @@
                 <div class="currency-field">
                   <span class="currency-prefix">R$</span>
                   <input type="text" inputmode="decimal" id="cash-out" placeholder="0,00">
+                </div>
+              </div>
+              <div class="form-group">
+                <label for="pix-direct" data-i18n="daily_pix_direct">PIX Direto / Independente (R$)</label>
+                <div class="currency-field">
+                  <span class="currency-prefix">R$</span>
+                  <input type="text" inputmode="decimal" id="pix-direct" placeholder="0,00">
+                </div>
+              </div>
+              <div class="form-group">
+                <label for="pix-direct-file" data-i18n="daily_pix_photo">Comprovante PIX (Opcional)</label>
+                <div class="photo-upload-container" id="pix-direct-box">
+                  <input type="file" id="pix-direct-file" accept="image/*" capture="environment">
+                  <div class="upload-placeholder" id="pix-direct-placeholder">
+                    <i class="fa-solid fa-camera upload-icon"></i>
+                    <div class="upload-text">Tap to Take Photo or Upload</div>
+                  </div>
+                  <div class="image-preview-wrapper" id="pix-direct-preview-wrapper">
+                    <img id="pix-direct-preview-img" class="image-preview" src="#" alt="PIX receipt">
+                    <div style="display:flex; gap:0.4rem; flex-wrap:wrap; justify-content:center;">
+                      <button type="button" id="btn-scan-pix-ai" class="btn-secondary" style="padding:0.3rem 0.65rem; font-size:0.76rem;">
+                        <i class="fa-solid fa-wand-magic-sparkles"></i> <span data-i18n="btn_scan_ai">Ler com IA</span>
+                      </button>
+                      <button type="button" id="btn-remove-pix-img" class="remove-image-btn">Remove Image</button>
+                    </div>
+                  </div>
                 </div>
               </div>
               <div class="form-group">
@@ -743,6 +769,44 @@
           </div>
         </div>
 
+        <!-- 1b. Self-Service Personal PIN Update (Accessible to All Roles) -->
+        <div class="glass-card" id="settings-own-pin-card">
+          <div class="glass-card-header">
+            <h3 class="glass-card-title">
+              <i class="fa-solid fa-key" style="color:var(--primary);"></i>
+              <span data-i18n="own_pin_title">Meu PIN de Acesso</span>
+            </h3>
+          </div>
+          <p style="font-size:0.85rem; color:var(--text-secondary); margin-bottom:1rem;" data-i18n="own_pin_desc">
+            Atualize seu próprio PIN pessoal (mín. 4 caracteres). A alteração aparece automaticamente na visão da equipe do Administrador.
+          </p>
+          <div class="form-grid">
+            <div class="form-group">
+              <label for="own-pin-new" data-i18n="own_pin_new_lbl">Novo PIN</label>
+              <div class="pin-input-wrap">
+                <input type="password" id="own-pin-new" minlength="4" placeholder="••••" autocomplete="new-password">
+                <button type="button" class="btn-secondary btn-toggle-pin" data-toggle-own-pin="own-pin-new" title="Mostrar / Ocultar PIN" aria-label="Toggle new PIN visibility">
+                  <i class="fa-regular fa-eye"></i>
+                </button>
+              </div>
+            </div>
+            <div class="form-group">
+              <label for="own-pin-confirm" data-i18n="own_pin_confirm_lbl">Confirmar Novo PIN</label>
+              <div class="pin-input-wrap">
+                <input type="password" id="own-pin-confirm" minlength="4" placeholder="••••" autocomplete="new-password">
+                <button type="button" class="btn-secondary btn-toggle-pin" data-toggle-own-pin="own-pin-confirm" title="Mostrar / Ocultar PIN" aria-label="Toggle confirm PIN visibility">
+                  <i class="fa-regular fa-eye"></i>
+                </button>
+              </div>
+            </div>
+            <div class="form-grid-full" style="display:flex; justify-content:flex-end;">
+              <button id="btn-save-own-pin" type="button" class="btn-submit">
+                <i class="fa-solid fa-key"></i> <span data-i18n="own_pin_btn">Atualizar Meu PIN</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
         <!-- 2. App Auto-Update Settings (Immediately Below Preferences for All Roles) -->
         <div class="glass-card">
           <div class="glass-card-header">
@@ -762,11 +826,11 @@
           <div class="calc-container" style="margin-bottom:1.25rem;">
             <div class="calc-row">
               <span data-i18n="upd_current">Installed Version:</span>
-              <strong id="upd-current-ver">v2.4.1</strong>
+              <strong id="upd-current-ver">v2.4.2</strong>
             </div>
             <div class="calc-row">
               <span data-i18n="upd_latest">Latest on GitHub:</span>
-              <strong id="upd-latest-ver">v2.4.1</strong>
+              <strong id="upd-latest-ver">v2.4.2</strong>
             </div>
             <div class="calc-row">
               <label class="toggle-switch" for="pref-auto-update">

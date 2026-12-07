@@ -1,6 +1,6 @@
 {
   "name": "loja-finance",
-  "version": "2.4.1",
+  "version": "2.4.2",
   "private": true,
   "type": "module",
   "description": "Loja Finance PWA + Firebase Firestore + GitHub Actions Automation",

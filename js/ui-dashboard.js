@@ -693,6 +693,9 @@ export function duplicateHistoryEntry(tr, switchTab) {
 
     if (entryType === 'Cash In') {
       document.getElementById('cash-in').value = amount;
+    } else if (entryType === 'PIX Direct') {
+      const pixEl = document.getElementById('pix-direct');
+      if (pixEl) pixEl.value = amount;
     } else if (entryType === 'Cash Out') {
       document.getElementById('cash-out').value = amount;
     } else if (entryType === 'Fee') {

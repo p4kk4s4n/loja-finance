@@ -1184,3 +1184,37 @@ export async function backfillMissingTallyBreakdowns(tallyDays = [], persistToDb
 
   return updated;
 }
+
+export async function updateOwnPinInDb(memberId, newPin) {
+  const id = (memberId || '').toString().trim();
+  const cleanPin = (newPin || '').toString().trim();
+  if (!id || cleanPin.length < 4) {
+    throw new Error('PIN must be at least 4 characters.');
+  }
+
+  const { db } = await initFirebase();
+  const pinHash = await sha256Hex(cleanPin);
+  const snap = await getDocs(collection(db, 'teamMembers'));
+  const duplicate = snap.docs.find((d) => {
+    if (d.id === id) return false;
+    const m = d.data() || {};
+    return (m.pinHash && m.pinHash === pinHash) || (m.pin !== undefined && String(m.pin) === cleanPin);
+  });
+  if (duplicate) {
+    throw new Error('PIN_DUPLICATE');
+  }
+
+  const nowIso = new Date().toISOString();
+  await updateDoc(doc(db, 'teamMembers', id), {
+    pin: cleanPin,
+    pinHash,
+    updatedAt: nowIso
+  });
+
+  const localMatch = (state.teamRoster || []).find((m) => m.id === id);
+  if (localMatch) {
+    localMatch.pin = cleanPin;
+    localMatch.pinHash = pinHash;
+  }
+  return { pin: cleanPin, pinHash };
+}

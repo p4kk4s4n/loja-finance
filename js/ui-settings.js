@@ -62,7 +62,8 @@ import {
   saveIntegrationConfigToDb,
   saveMenuItemToDb,
   saveStoreBrandingToDb,
-  saveTeamRosterToDb
+  saveTeamRosterToDb,
+  updateOwnPinInDb
 } from './db.js';
 import { generateInStoreEan13, renderBarcodeSvg } from './barcode-svg.js';
 import { openMenuPrintModal } from './menu-print.js';
@@ -227,6 +228,20 @@ export function bindSettingsEvents(onPrefsOrDashboardRefresh) {
     document.getElementById(id)?.addEventListener('change', () => applyPreferencesFromForm(onPrefsOrDashboardRefresh));
   });
   document.getElementById('btn-save-prefs')?.addEventListener('click', savePreferences);
+
+  // Self-service Personal PIN update (all roles)
+  document.getElementById('settings-own-pin-card')?.addEventListener('click', (e) => {
+    const toggleBtn = e.target.closest('[data-toggle-own-pin]');
+    if (!toggleBtn) return;
+    const inp = document.getElementById(toggleBtn.dataset.toggleOwnPin);
+    const icon = toggleBtn.querySelector('i');
+    if (inp) {
+      const show = inp.type === 'password';
+      inp.type = show ? 'text' : 'password';
+      if (icon) icon.className = show ? 'fa-regular fa-eye-slash' : 'fa-regular fa-eye';
+    }
+  });
+  document.getElementById('btn-save-own-pin')?.addEventListener('click', handleSaveOwnPin);
 
   // Orphaned store data recovery
   document.getElementById('settings-businesses-container')?.addEventListener('click', async (e) => {
@@ -980,6 +995,7 @@ export function applyUploadCapturePreference(source = null) {
   const useCam = mode !== 'gallery';
   const inputs = [
     document.getElementById('daily-receipt-upload'),
+    document.getElementById('pix-direct-file'),
     document.getElementById('expense-receipt-upload'),
     ...Array.from(document.querySelectorAll('.dynamic-stream-file'))
   ].filter(Boolean);
@@ -1465,6 +1481,61 @@ async function handleCopyCatalogItems() {
     );
   } catch (err) {
     showToast('Error copying items: ' + err.message, true);
+  } finally {
+    hideLoadingScreen();
+  }
+}
+
+async function handleSaveOwnPin() {
+  const pt = state.currentLanguage === 'pt';
+  const memberId = state.currentUser?.id;
+  if (!memberId) {
+    showToast(pt ? 'Faça login primeiro para alterar seu PIN.' : 'Log in first to change your PIN.', true);
+    return;
+  }
+
+  const newPinEl = document.getElementById('own-pin-new');
+  const confirmEl = document.getElementById('own-pin-confirm');
+  const newPin = (newPinEl?.value || '').trim();
+  const confirmPin = (confirmEl?.value || '').trim();
+
+  if (newPin.length < 4) {
+    showToast(pt ? 'O novo PIN deve ter pelo menos 4 caracteres.' : 'New PIN must be at least 4 characters.', true);
+    return;
+  }
+  if (newPin !== confirmPin) {
+    showToast(pt ? 'A confirmação do PIN não confere.' : 'PIN confirmation does not match.', true);
+    return;
+  }
+  const localDup = (state.teamRoster || []).find(
+    (m) => m.id !== memberId && m.pin !== undefined && String(m.pin) === newPin
+  );
+  if (localDup) {
+    showToast(pt ? 'Este PIN já está em uso por outro usuário.' : 'This PIN is already used by another member.', true);
+    return;
+  }
+
+  showLoadingScreen(pt ? 'Atualizando seu PIN...' : 'Updating your PIN...');
+  try {
+    await updateOwnPinInDb(memberId, newPin);
+    if (newPinEl) {
+      newPinEl.value = '';
+      newPinEl.type = 'password';
+    }
+    if (confirmEl) {
+      confirmEl.value = '';
+      confirmEl.type = 'password';
+    }
+    document.querySelectorAll('#settings-own-pin-card [data-toggle-own-pin] i').forEach((icon) => {
+      icon.className = 'fa-regular fa-eye';
+    });
+    showToast(pt ? 'Seu PIN foi atualizado com sucesso!' : 'Your PIN was updated successfully!');
+  } catch (err) {
+    if (err.message === 'PIN_DUPLICATE') {
+      showToast(pt ? 'Este PIN já está em uso por outro usuário.' : 'This PIN is already used by another member.', true);
+    } else {
+      showToast('Error updating PIN: ' + err.message, true);
+    }
   } finally {
     hideLoadingScreen();
   }

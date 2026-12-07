@@ -32,8 +32,49 @@ export function bindSalesEvents(onSavedSwitchToDashboard) {
   });
   document.getElementById('entry-date')?.addEventListener('change', updateSalesTallyHint);
 
-  ['cash-in', 'cash-out', 'fees-taxes'].forEach((id) => {
+  ['cash-in', 'pix-direct', 'cash-out', 'fees-taxes'].forEach((id) => {
     document.getElementById(id)?.addEventListener('input', () => calculateLiveTotal());
+  });
+
+  document.getElementById('pix-direct-file')?.addEventListener('change', async (e) => {
+    const file = e.target?.files?.[0];
+    if (!file) return;
+    const pt = state.currentLanguage === 'pt';
+    showLoadingScreen(pt ? 'Compactando foto...' : 'Compressing photo...');
+    try {
+      const compressed = await compressImage(file);
+      state.pixDirectImage = {
+        base64: compressed,
+        mimeType: 'image/jpeg',
+        name: `pix_direct_receipt_${Date.now()}.jpg`
+      };
+      const imgEl = document.getElementById('pix-direct-preview-img');
+      const phEl = document.getElementById('pix-direct-placeholder');
+      const wrapEl = document.getElementById('pix-direct-preview-wrapper');
+      const boxEl = document.getElementById('pix-direct-box');
+      if (imgEl) imgEl.src = compressed;
+      if (phEl) phEl.style.display = 'none';
+      if (wrapEl) wrapEl.style.display = 'flex';
+      if (boxEl) boxEl.classList.add('has-image');
+      hideLoadingScreen();
+      if (hasGeminiApiKey()) {
+        await scanPixDirectReceiptAI();
+      }
+    } catch (err) {
+      showToast(err.message, true);
+    } finally {
+      hideLoadingScreen();
+    }
+  });
+
+  document.getElementById('btn-scan-pix-ai')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    scanPixDirectReceiptAI();
+  });
+
+  document.getElementById('btn-remove-pix-img')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    clearPixDirectImage();
   });
 
   streamsContainer?.addEventListener('input', (e) => {
@@ -169,14 +210,29 @@ export function clearDynamicImage(safeId) {
   if (boxEl) boxEl.classList.remove('has-image');
 }
 
+export function clearPixDirectImage() {
+  state.pixDirectImage = null;
+  const fileEl = document.getElementById('pix-direct-file');
+  const imgEl = document.getElementById('pix-direct-preview-img');
+  const phEl = document.getElementById('pix-direct-placeholder');
+  const wrapEl = document.getElementById('pix-direct-preview-wrapper');
+  const boxEl = document.getElementById('pix-direct-box');
+  if (fileEl) fileEl.value = '';
+  if (imgEl) imgEl.src = '#';
+  if (phEl) phEl.style.display = 'flex';
+  if (wrapEl) wrapEl.style.display = 'none';
+  if (boxEl) boxEl.classList.remove('has-image');
+}
+
 export function calculateLiveTotal() {
   let total = 0;
   document.querySelectorAll('.dynamic-stream-input').forEach((input) => {
     total += parseFlexibleNumber(input.value) || 0;
   });
   const cashIn = parseFlexibleNumber(document.getElementById('cash-in')?.value) || 0;
+  const pixDirect = parseFlexibleNumber(document.getElementById('pix-direct')?.value) || 0;
   const cashOut = parseFlexibleNumber(document.getElementById('cash-out')?.value) || 0;
-  total += cashIn - cashOut;
+  total += cashIn + pixDirect - cashOut;
 
   const liveEl = document.getElementById('live-total');
   if (liveEl) liveEl.innerText = formatCurrency(total);
@@ -216,7 +272,8 @@ export function updateSalesTallyHint(precomputedManual = null) {
     document.querySelectorAll('.dynamic-stream-input').forEach((input) => {
       formManual += parseFlexibleNumber(input.value) || 0;
     });
-    formManual += (parseFlexibleNumber(document.getElementById('cash-in')?.value) || 0) -
+    formManual += (parseFlexibleNumber(document.getElementById('cash-in')?.value) || 0) +
+      (parseFlexibleNumber(document.getElementById('pix-direct')?.value) || 0) -
       (parseFlexibleNumber(document.getElementById('cash-out')?.value) || 0);
   }
   const fees = parseFlexibleNumber(document.getElementById('fees-taxes')?.value) || 0;
@@ -266,6 +323,31 @@ export function updateSalesTallyHint(precomputedManual = null) {
     </div>
   `;
   box.style.display = 'flex';
+}
+
+async function scanPixDirectReceiptAI() {
+  const imgObj = state.pixDirectImage;
+  if (!imgObj?.base64) return;
+  const pt = state.currentLanguage === 'pt';
+  showLoadingScreen(pt ? 'Lendo comprovante PIX com IA...' : 'Reading PIX receipt with AI...');
+  try {
+    const data = await analyzeMachineReceiptWithAI(imgObj.base64, 'PIX Direct');
+    const totalVal = Number(data?.total);
+    const pixInput = document.getElementById('pix-direct');
+    if (pixInput && Number.isFinite(totalVal) && totalVal >= 0) {
+      pixInput.value = totalVal;
+    }
+    calculateLiveTotal();
+    showToast(
+      pt
+        ? `PIX Direto preenchido: ${formatCurrency(Number.isFinite(totalVal) ? totalVal : 0)}`
+        : `Direct PIX populated: ${formatCurrency(Number.isFinite(totalVal) ? totalVal : 0)}`
+    );
+  } catch (err) {
+    showToast('AI Scan Error: ' + err.message, true);
+  } finally {
+    hideLoadingScreen();
+  }
 }
 
 async function scanMachineReceiptAI(safeId, streamName = '') {
@@ -388,6 +470,12 @@ async function handleFormSubmit(e, onSaved) {
   const cin = parseFlexibleNumber(cashInRaw) || 0;
   if (cashInRaw !== '' && cin >= 0) streams.push({ name: 'Cash In', amount: cin, photo: null });
 
+  const pixDirectRaw = (document.getElementById('pix-direct')?.value || '').trim();
+  const pixDirectAmt = parseFlexibleNumber(pixDirectRaw) || 0;
+  if ((pixDirectRaw !== '' && pixDirectAmt >= 0) || state.pixDirectImage) {
+    streams.push({ name: 'PIX Direct', amount: pixDirectAmt, photo: state.pixDirectImage || null });
+  }
+
   const cashOutRaw = (document.getElementById('cash-out')?.value || '').trim();
   const cout = parseFlexibleNumber(cashOutRaw) || 0;
   if (cashOutRaw !== '' && cout >= 0) streams.push({ name: 'Cash Out', amount: cout, photo: null });
@@ -431,6 +519,7 @@ export function resetSubmitForm() {
     if (state.uploadedImages[k]) clearDynamicImage(k);
   });
   state.uploadedImages = {};
+  clearPixDirectImage();
   state.currentDailyReceiptBase64 = null;
   const lbl = document.getElementById('lbl-upload-daily');
   if (lbl) lbl.innerText = 'Upload Z-Report';

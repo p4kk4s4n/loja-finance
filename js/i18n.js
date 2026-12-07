@@ -17,6 +17,8 @@ export const translations = {
     daily_submitter: 'Lançado Por',
     daily_stream_sales: 'Vendas Totais (R$)',
     daily_cash_in: 'Dinheiro Recebido (R$)',
+    daily_pix_direct: 'PIX Direto / Independente (R$)',
+    daily_pix_photo: 'Comprovante PIX (Opcional)',
     daily_cash_out: 'Dinheiro Retirado / Pequenas Despesas (R$)',
     daily_fees: 'Taxas & Tarifas de Cartão (R$)',
     daily_notes: 'Observações / Detalhes de Despesas do Caixa',
@@ -103,6 +105,12 @@ export const translations = {
     set_cat_desc: 'Gerencie as categorias disponíveis ao lançar despesas.',
     set_cat_add: 'Adicionar Nova Categoria',
     set_cat_save: 'Salvar Categorias',
+
+    own_pin_title: 'Meu PIN de Acesso',
+    own_pin_desc: 'Atualize seu próprio PIN pessoal (mín. 4 caracteres). A alteração aparece automaticamente na visão da equipe do Administrador.',
+    own_pin_new_lbl: 'Novo PIN',
+    own_pin_confirm_lbl: 'Confirmar Novo PIN',
+    own_pin_btn: 'Atualizar Meu PIN',
 
     upd_title: 'Atualizações do Aplicativo (GitHub)',
     upd_desc: 'Mantenha o aplicativo atualizado automaticamente com a versão mais recente do repositório GitHub.',
@@ -274,6 +282,8 @@ export const translations = {
     daily_submitter: 'Submitted By',
     daily_stream_sales: 'Total Sales (R$)',
     daily_cash_in: 'Cash Received (R$)',
+    daily_pix_direct: 'Direct / Standalone PIX (R$)',
+    daily_pix_photo: 'PIX Receipt Photo (Optional)',
     daily_cash_out: 'Cash Paid Out / Small Expenses (R$)',
     daily_fees: 'Taxes & Card Processing Fees (R$)',
     daily_notes: 'Notes / Operating Expenses Detail',
@@ -360,6 +370,12 @@ export const translations = {
     set_cat_desc: 'Manage the categories available when logging expenses.',
     set_cat_add: 'Add New Category',
     set_cat_save: 'Save Categories',
+
+    own_pin_title: 'My Access PIN',
+    own_pin_desc: 'Update your own personal PIN (min. 4 characters). Changes automatically sync to the Admin Team Structure view.',
+    own_pin_new_lbl: 'New PIN',
+    own_pin_confirm_lbl: 'Confirm New PIN',
+    own_pin_btn: 'Update My PIN',
 
     upd_title: 'App Updates (GitHub)',
     upd_desc: 'Automatically check and update to the latest published version from the GitHub repository.',

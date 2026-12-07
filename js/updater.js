@@ -3,7 +3,7 @@ import { state } from './state.js';
 import { showToast } from './utils.js';
 
 const AUTO_UPDATE_KEY = 'loja_auto_update';
-const INSTALLED_VERSION_FALLBACK = '2.4.1';
+const INSTALLED_VERSION_FALLBACK = '2.4.2';
 
 let swRegistration = null;
 let installedVersion = INSTALLED_VERSION_FALLBACK;
@@ -62,7 +62,7 @@ export function setAutoUpdateEnabled(enabled) {
 
 function hasUnsavedFormInput() {
   const inputs = document.querySelectorAll(
-    '#tab-submit.active .dynamic-stream-input, #tab-submit.active #cash-in, #tab-submit.active #cash-out, #tab-submit.active #notes, #tab-expense.active .exp-line-amt, #tab-expense.active .exp-line-desc'
+    '#tab-submit.active .dynamic-stream-input, #tab-submit.active #cash-in, #tab-submit.active #pix-direct, #tab-submit.active #cash-out, #tab-submit.active #notes, #tab-expense.active .exp-line-amt, #tab-expense.active .exp-line-desc'
   );
   return Array.from(inputs).some((el) => el.value && el.value.trim() !== '');
 }
