@@ -430,3 +430,35 @@ test('buildUnifiedSheetsLedgerRows emits English ledger with zero double-countin
   assert.equal(dataRows[4][2], 'Tally Surplus');
   assert.equal(dataRows[4][4], 140);
 });
+
+test('negative custom Misc discounts subtract accurately across orders, tally summaries, and Sheets', () => {
+  const discountedOrder = {
+    id: 'ord-disc',
+    items: [
+      { itemId: 'p1', name: 'Prato de Bife', category: 'Comida', price: 27, qty: 1 },
+      { itemId: 'misc_disc', name: 'Desconto', category: 'Outro', price: -5, qty: 1 }
+    ]
+  };
+  assert.equal(computeOpenOrderTotal(discountedOrder), 22);
+
+  const summary = computeTallyLinesSummary(discountedOrder.items);
+  assert.equal(summary.total, 22);
+  assert.equal(summary.itemCount, 2);
+
+  const bd = computeTallyBreakdown(discountedOrder.items);
+  assert.equal(bd.comidaTotal, 27);
+  assert.equal(bd.otherTotal, -5);
+
+  const rows = buildUnifiedSheetsLedgerRows({
+    submissions: [],
+    expenses: [],
+    tallyDays: [
+      { storeId: 'Store 1', date: '2026-12-09', total: 22, plates27Qty: 1, plates22Qty: 0, comidaTotal: 27, drinksTotal: 0, docesTotal: 0, otherTotal: -5 }
+    ],
+    storeFilter: 'Store 1'
+  });
+  // Food (27) + Remainder (-5) === Reported (22)
+  assert.equal(rows[1][8], 27);
+  assert.equal(rows[1][11], -5);
+  assert.equal(rows[1][4], 22);
+});

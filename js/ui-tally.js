@@ -66,6 +66,17 @@ let switchTabCallback = null;
 let lastConfirmedOrder = null;
 let requestedLegacyStore = '';
 let historySearchQuery = '';
+let miscSign = 1;
+
+function setMiscSign(sign) {
+  miscSign = sign === -1 ? -1 : 1;
+  document.getElementById('tally-misc-sign-plus')?.classList.toggle('active', miscSign === 1);
+  document.getElementById('tally-misc-sign-minus')?.classList.toggle('active', miscSign === -1);
+  const nameIn = document.getElementById('tally-misc-name');
+  if (nameIn && miscSign === -1 && !nameIn.value.trim()) {
+    nameIn.value = isPt() ? 'Desconto' : 'Discount';
+  }
+}
 
 function isPt() {
   return state.currentLanguage === 'pt';
@@ -215,26 +226,30 @@ export function bindTallyEvents(switchTab) {
   const miscModal = document.getElementById('tally-misc-modal');
   document.getElementById('btn-close-tally-misc')?.addEventListener('click', () => miscModal?.close());
   document.getElementById('btn-cancel-tally-misc')?.addEventListener('click', () => miscModal?.close());
+  document.getElementById('tally-misc-sign-plus')?.addEventListener('click', () => setMiscSign(1));
+  document.getElementById('tally-misc-sign-minus')?.addEventListener('click', () => setMiscSign(-1));
   document.getElementById('tally-misc-form')?.addEventListener('submit', (e) => {
     e.preventDefault();
     if (miscModal && !miscModal.open) return;
     const nameIn = document.getElementById('tally-misc-name');
     const priceIn = document.getElementById('tally-misc-price');
     const name = (nameIn?.value || '').trim();
-    const price = parseFlexibleNumber(priceIn?.value || '');
-    if (!name || !(price > 0)) {
-      showToast(isPt() ? 'Informe nome e preço válidos.' : 'Enter a valid name and price.', true);
+    const rawPrice = parseFlexibleNumber(priceIn?.value || '');
+    const price = round2(miscSign === -1 && rawPrice > 0 ? -rawPrice : rawPrice);
+    if (!name || !Number.isFinite(price) || price === 0) {
+      showToast(isPt() ? 'Informe nome e valor diferente de zero.' : 'Enter a valid name and non-zero value.', true);
       return;
     }
     miscModal?.close();
     if (nameIn) nameIn.value = '';
     if (priceIn) priceIn.value = '';
+    setMiscSign(1);
     const miscId =
       typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
         ? `misc_${crypto.randomUUID()}`
         : `misc_${Date.now()}_${++miscItemSeq}`;
     addItemToCart({ id: miscId, name, price, category: 'Outro' });
-    showToast(`+1 ${name} (${formatCurrency(price)})`);
+    showToast(`${price < 0 ? '' : '+1 '}${name} (${formatCurrency(price)})`);
     if (document.activeElement && typeof document.activeElement.blur === 'function') {
       document.activeElement.blur();
     }
@@ -685,6 +700,7 @@ function openMiscItemModal() {
   const priceIn = document.getElementById('tally-misc-price');
   if (nameIn) nameIn.value = '';
   if (priceIn) priceIn.value = '';
+  setMiscSign(1);
   if (typeof modal.showModal === 'function') {
     modal.showModal();
     setTimeout(() => nameIn?.focus(), 50);
@@ -878,7 +894,7 @@ function renderMenuTiles() {
         <span class="tally-tile-name"><i class="fa-solid fa-tag" style="color:var(--primary);"></i> ${escapeHtml(
           isPt() ? 'Diversos / Avulso' : 'Miscellaneous'
         )}</span>
-        <span class="tally-tile-price">${escapeHtml(isPt() ? 'Digitar R$' : 'Custom')}</span>
+        <span class="tally-tile-price">${escapeHtml(isPt() ? 'R$ / Desconto' : 'Custom / -Disc')}</span>
       </div>
       <div class="scan-barcode-box">${renderBarcodeSvg(MISC_BARCODE, {
         height: compactTiles ? 38 : 48,
@@ -1010,7 +1026,7 @@ function renderOpenOrders() {
                   <div class="tally-cart-row">
                     <div class="tally-cart-info">
                       <div class="tally-cart-name">${escapeHtml(line.name)}</div>
-                      <div class="tally-cart-unit">${formatCurrency(line.price)} × ${line.qty} = <strong>${formatCurrency(sub)}</strong></div>
+                      <div class="tally-cart-unit">${formatCurrency(line.price)} × ${line.qty} = <strong class="${sub < 0 ? 'tally-discount-amt' : ''}">${formatCurrency(sub)}</strong></div>
                     </div>
                     <div class="tally-qty-stepper">
                       <button type="button" data-order-item-act="dec" data-order-id="${escapeHtml(order.id)}" data-item-idx="${idx}" aria-label="Decrease">−</button>
@@ -1081,6 +1097,14 @@ async function confirmOpenOrder(orderId) {
   const orders = getStoreOpenOrders(storeId);
   const order = orders.find((o) => o.id === orderId);
   if (!order || !Array.isArray(order.items) || order.items.length === 0) return;
+
+  if (computeOpenOrderTotal(order) < 0) {
+    showToast(
+      isPt() ? 'O total do pedido não pode ser negativo.' : 'Order total cannot be negative.',
+      true
+    );
+    return;
+  }
 
   const liveTableInput = document.querySelector(`[data-order-table="${orderId}"]`);
   const tableNumber = (liveTableInput ? liveTableInput.value : order.tableNumber || '').trim();
@@ -1436,7 +1460,7 @@ function renderHistoryView() {
                 </div>
               </div>
               <div style="display:flex; align-items:center; gap:0.65rem; flex-wrap:wrap;">
-                <strong style="font-family:var(--font-display);">${formatCurrency(subtotal)}</strong>
+                <strong class="${subtotal < 0 ? 'tally-discount-amt' : ''}" style="font-family:var(--font-display);">${formatCurrency(subtotal)}</strong>
                 ${actionsHtml}
               </div>
             </div>
@@ -1628,6 +1652,12 @@ async function handleHistoryLineAction(e) {
   }
 
   if (act === 'void') {
+    const sub = round2((Number(line.price) || 0) * (Number(line.qty) || 0));
+    const confirmMsg = isPt()
+      ? `Tem certeza que deseja estornar ${line.qty}× ${line.name} (${formatCurrency(sub)}) do histórico?`
+      : `Are you sure you want to void ${line.qty}× ${line.name} (${formatCurrency(sub)}) from history?`;
+    if (!window.confirm(confirmMsg)) return;
+
     showLoadingScreen(isPt() ? 'Estornando lançamento...' : 'Voiding line...');
     try {
       await voidTallyLineInDb({
@@ -1650,7 +1680,7 @@ async function saveOrderLineModal() {
   if (!editingLineTarget) return;
   const selectVal = document.getElementById('tally-edit-item-select')?.value || '';
   const descVal = (document.getElementById('tally-edit-desc-input')?.value || '').trim();
-  const priceVal = round2(Math.max(0, Number(document.getElementById('tally-edit-price-input')?.value) || 0));
+  const priceVal = round2(Number(document.getElementById('tally-edit-price-input')?.value) || 0);
   const newQty = Math.max(1, parseInt(document.getElementById('tally-edit-qty-input')?.value, 10) || 1);
 
   const { mode, storeId, date, line, orderKey, tableNumber, payment } = editingLineTarget;

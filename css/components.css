@@ -1656,3 +1656,16 @@ dialog.menu-print-dialog {
   border-radius: var(--radius-sm);
   padding: 0.75rem 0.9rem;
 }
+
+/* v2.4.3 Misc Discount Styling */
+.tally-misc-sign-row {
+  display: flex;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+}
+.tally-discount-amt {
+  color: var(--success);
+}
+.oreceipt-discount {
+  color: #15803d;
+}

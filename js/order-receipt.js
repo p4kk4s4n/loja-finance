@@ -85,8 +85,9 @@ export function buildOrderReceiptHtml({
                   const qty = Number(line.qty) || 1;
                   const unit = Number(line.price) || 0;
                   const sub = round2(qty * unit);
+                  const discCls = sub < 0 ? ' oreceipt-discount' : '';
                   return `
-                    <div class="oreceipt-item">
+                    <div class="oreceipt-item${discCls}">
                       <div class="oreceipt-item-name">${escapeHtml(line.name || '')}</div>
                       <div class="oreceipt-item-calc">
                         <span>${qty} × ${escapeHtml(formatCurrency(unit))}</span>

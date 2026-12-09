@@ -881,7 +881,7 @@ export function buildUnifiedSheetsLedgerRows({
     const comida = round2(b.comidaTotal);
     const drinks = round2(b.drinksTotal);
     const doces = round2(b.docesTotal);
-    const remainder = round2(Math.max(0, eff.reported - comida - drinks - doces));
+    const remainder = round2(eff.reported - comida - drinks - doces);
     const dailyCols = [
       eff.tally,
       b.plates27Qty,

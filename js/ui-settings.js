@@ -181,6 +181,11 @@ export function bindSettingsEvents(onPrefsOrDashboardRefresh) {
     if (delBtn) {
       const idx = Number(delBtn.dataset.deleteMember);
       const removed = stripRoleSuffix(state.localTeamRoster[idx]?.name);
+      const confirmMsg =
+        state.currentLanguage === 'pt'
+          ? `Tem certeza que deseja remover "${removed}" da equipe?`
+          : `Are you sure you want to remove "${removed}" from the team?`;
+      if (!window.confirm(confirmMsg)) return;
       state.localTeamRoster.splice(idx, 1);
       rosterHasLocalEdits = true;
       renderSettingsRoster();

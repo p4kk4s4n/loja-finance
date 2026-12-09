@@ -799,7 +799,7 @@ export async function voidTallyLineInDb({ storeId, date, lineId, userId = '', us
       dayPatch.comidaTotal = Math.max(0, round2((Number(dayData.comidaTotal) || 0) - oldBd.comidaTotal));
       dayPatch.drinksTotal = Math.max(0, round2((Number(dayData.drinksTotal) || 0) - oldBd.drinksTotal));
       dayPatch.docesTotal = Math.max(0, round2((Number(dayData.docesTotal) || 0) - oldBd.docesTotal));
-      dayPatch.otherTotal = Math.max(0, round2((Number(dayData.otherTotal) || 0) - oldBd.otherTotal));
+      dayPatch.otherTotal = round2((Number(dayData.otherTotal) || 0) - oldBd.otherTotal);
     }
     tx.set(dayRef, dayPatch, { merge: true });
 
@@ -888,7 +888,7 @@ export async function editTallyLineInDb({ storeId, date, lineId, newQty, newItem
       dayPatch.comidaTotal = Math.max(0, round2((Number(dayData.comidaTotal) || 0) - oldBd.comidaTotal + newBd.comidaTotal));
       dayPatch.drinksTotal = Math.max(0, round2((Number(dayData.drinksTotal) || 0) - oldBd.drinksTotal + newBd.drinksTotal));
       dayPatch.docesTotal = Math.max(0, round2((Number(dayData.docesTotal) || 0) - oldBd.docesTotal + newBd.docesTotal));
-      dayPatch.otherTotal = Math.max(0, round2((Number(dayData.otherTotal) || 0) - oldBd.otherTotal + newBd.otherTotal));
+      dayPatch.otherTotal = round2((Number(dayData.otherTotal) || 0) - oldBd.otherTotal + newBd.otherTotal);
     }
     tx.set(dayRef, dayPatch, { merge: true });
 

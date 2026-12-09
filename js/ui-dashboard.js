@@ -379,7 +379,7 @@ function renderCategoryAndPlatesHistograms(dailyBreakdown = [], filteredTallyDay
 
   for (const dt of labels) {
     const d = dayMap.get(dt);
-    const rem = round2(Math.max(0, d.reported - d.comida - d.drinks - d.doces));
+    const rem = round2(d.reported - d.comida - d.drinks - d.doces);
     comidaData.push(d.comida);
     drinksData.push(d.drinks);
     docesData.push(d.doces);
