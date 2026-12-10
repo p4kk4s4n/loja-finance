@@ -1,5 +1,14 @@
-const APP_VERSION = '2.4.3';
+const APP_VERSION = '2.4.4';
 const CACHE_NAME = `loja-finance-v${APP_VERSION}`;
+const OCR_CACHE_NAME = 'loja-finance-ocr-v1';
+
+const OCR_ASSETS = [
+  './js/vendor/tesseract/tesseract.min.js',
+  './js/vendor/tesseract/worker.min.js',
+  './js/vendor/tesseract/tesseract-core-simd-lstm.wasm.js',
+  './js/vendor/tesseract/tesseract-core-lstm.wasm.js',
+  './js/vendor/tesseract/por.traineddata.gz'
+];
 
 const APP_SHELL_ASSETS = [
   './',
@@ -21,6 +30,7 @@ const APP_SHELL_ASSETS = [
   './js/auth.js',
   './js/db.js',
   './js/ai-ocr.js',
+  './js/offline-ocr.js',
   './js/scanner.js',
   './js/menu-print.js',
   './js/order-receipt.js',
@@ -45,10 +55,20 @@ self.addEventListener('activate', (event) => {
     caches.keys().then((keys) =>
       Promise.all(
         keys
-          .filter((key) => key.startsWith('loja-finance-') && key !== CACHE_NAME)
+          .filter((key) => key.startsWith('loja-finance-') && key !== CACHE_NAME && key !== OCR_CACHE_NAME)
           .map((key) => caches.delete(key))
       )
-    ).then(() => self.clients.claim())
+    ).then(() => {
+      // Pre-warm heavy Tesseract WASM + Portuguese model in persistent cache without blocking activation
+      caches.open(OCR_CACHE_NAME).then((cache) => {
+        OCR_ASSETS.forEach((asset) => {
+          cache.match(asset).then((hit) => {
+            if (!hit) cache.add(asset).catch(() => {});
+          });
+        });
+      }).catch(() => {});
+      return self.clients.claim();
+    })
   );
 });
 
@@ -73,6 +93,22 @@ self.addEventListener('fetch', (event) => {
     url.hostname.includes('firebase')
   ) {
     event.respondWith(fetch(req));
+    return;
+  }
+
+  // Persistent cache-first strategy for vendored Tesseract WASM & Portuguese language data
+  if (url.origin === self.location.origin && url.pathname.includes('/js/vendor/tesseract/')) {
+    event.respondWith(
+      caches.open(OCR_CACHE_NAME).then((cache) =>
+        cache.match(req).then((cached) => {
+          if (cached) return cached;
+          return fetch(req).then((res) => {
+            if (res && res.ok) cache.put(req, res.clone());
+            return res;
+          });
+        })
+      )
+    );
     return;
   }
 

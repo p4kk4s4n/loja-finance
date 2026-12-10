@@ -12,7 +12,7 @@ import {
   stripRoleSuffix
 } from './utils.js';
 import { getCategoryTranslation, t } from './i18n.js';
-import { analyzeReceiptWithAI } from './ai-ocr.js';
+import { analyzeReceiptWithAI, canAutoScanReceipts } from './ai-ocr.js';
 import { saveExpenseToDb } from './db.js';
 
 export function bindExpenseEvents(onSavedSwitchToDashboard) {
@@ -56,6 +56,9 @@ export function bindExpenseEvents(onSavedSwitchToDashboard) {
       showToast(err.message, true);
     } finally {
       hideLoadingScreen();
+    }
+    if (state.currentReceiptBase64 && canAutoScanReceipts()) {
+      await scanReceiptAI();
     }
   });
 
@@ -177,24 +180,48 @@ export function calculateExpenseTotal() {
   if (el) el.innerText = formatCurrency(tot);
 }
 
+function updateExpenseOcrRawBox(result) {
+  const box = document.getElementById('expense-ocr-raw-box');
+  const pre = document.getElementById('expense-ocr-raw-text');
+  if (!box || !pre) return;
+  if (result?._ocrEngine === 'offline' && result?._rawText) {
+    pre.textContent = result._rawText;
+    box.style.display = 'block';
+    box.open = false;
+  } else {
+    pre.textContent = '';
+    box.style.display = 'none';
+  }
+}
+
 async function scanReceiptAI() {
   if (!state.currentReceiptBase64) return;
-  showLoadingScreen(state.currentLanguage === 'pt' ? 'Lendo nota fiscal com IA...' : 'Scanning receipt with AI...');
+  const pt = state.currentLanguage === 'pt';
+  const baseMsg = pt ? 'Lendo nota fiscal...' : 'Scanning receipt...';
+  showLoadingScreen(baseMsg);
   try {
-    const items = await analyzeReceiptWithAI(state.currentReceiptBase64);
+    const items = await analyzeReceiptWithAI(state.currentReceiptBase64, {
+      onProgress: (info) => {
+        const raw = typeof info === 'number' ? info : Number(info?.progress);
+        const pct = Number.isFinite(raw) ? Math.round(raw <= 1 ? raw * 100 : raw) : null;
+        showLoadingScreen(pct !== null ? `${baseMsg} (OCR Offline ${pct}%)` : baseMsg);
+      }
+    });
+    updateExpenseOcrRawBox(items);
+    const engine = items?._ocrEngine === 'offline' ? (pt ? 'OCR Offline' : 'Offline OCR') : 'Gemini IA';
     const container = document.getElementById('expense-lines-container');
     container.innerHTML = '';
     if (Array.isArray(items) && items.length > 0) {
       document.getElementById('expense-master-category').value = 'Itemized';
       items.forEach((item) => addExpenseLine(item.category, item.amount, item.description));
       calculateExpenseTotal();
-      showToast(state.currentLanguage === 'pt' ? 'Nota fiscal lida!' : 'Receipt parsed successfully!');
+      showToast(pt ? `Nota fiscal lida (${engine})!` : `Receipt parsed (${engine})!`);
     } else {
       addExpenseLine();
-      showToast('No items detected in receipt.', true);
+      showToast(pt ? 'Nenhum item detectado no comprovante.' : 'No items detected in receipt.', true);
     }
   } catch (err) {
-    showToast('AI Scan Error: ' + err.message, true);
+    showToast('OCR Error: ' + err.message, true);
   } finally {
     hideLoadingScreen();
   }
@@ -264,6 +291,7 @@ async function handleExpenseSubmit(e, onSaved) {
     addExpenseLine();
     calculateExpenseTotal();
     state.currentReceiptBase64 = null;
+    updateExpenseOcrRawBox(null);
     document.getElementById('lbl-upload-receipt').innerText = 'Upload Receipt';
     document.getElementById('btn-scan-ai').style.display = 'none';
     document.getElementById('expense-date').value = getTodayISO();

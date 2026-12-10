@@ -15,7 +15,7 @@ import {
   showToast
 } from './utils.js';
 import { t } from './i18n.js';
-import { analyzeMachineReceiptWithAI, analyzeZReportWithAI, hasGeminiApiKey } from './ai-ocr.js';
+import { analyzeMachineReceiptWithAI, analyzeZReportWithAI, canAutoScanReceipts } from './ai-ocr.js';
 import { saveSubmissionToDb } from './db.js';
 import { getUploadSourcePref } from './ui-settings.js';
 
@@ -57,7 +57,7 @@ export function bindSalesEvents(onSavedSwitchToDashboard) {
       if (wrapEl) wrapEl.style.display = 'flex';
       if (boxEl) boxEl.classList.add('has-image');
       hideLoadingScreen();
-      if (hasGeminiApiKey()) {
+      if (canAutoScanReceipts()) {
         await scanPixDirectReceiptAI();
       }
     } catch (err) {
@@ -100,7 +100,7 @@ export function bindSalesEvents(onSavedSwitchToDashboard) {
       document.getElementById(`stream-preview-wrapper-${safeId}`).style.display = 'flex';
       document.getElementById(`stream-box-${safeId}`).classList.add('has-image');
       hideLoadingScreen();
-      if (hasGeminiApiKey()) {
+      if (canAutoScanReceipts()) {
         await scanMachineReceiptAI(safeId, input.dataset.streamName || '');
       }
     } catch (err) {
@@ -130,7 +130,7 @@ export function bindSalesEvents(onSavedSwitchToDashboard) {
     document.getElementById('lbl-upload-daily').innerText = file.name;
     document.getElementById('btn-scan-daily-ai').style.display = 'inline-flex';
     state.currentDailyReceiptBase64 = await compressImage(file);
-    if (hasGeminiApiKey()) {
+    if (canAutoScanReceipts()) {
       await scanDailyReceiptAI();
     }
   });
@@ -325,26 +325,57 @@ export function updateSalesTallyHint(precomputedManual = null) {
   box.style.display = 'flex';
 }
 
+function updateSalesOcrRawBox(result) {
+  const box = document.getElementById('sales-ocr-raw-box');
+  const pre = document.getElementById('sales-ocr-raw-text');
+  if (!box || !pre) return;
+  if (result?._ocrEngine === 'offline' && result?._rawText) {
+    pre.textContent = result._rawText;
+    box.style.display = 'block';
+    box.open = false;
+  } else {
+    pre.textContent = '';
+    box.style.display = 'none';
+  }
+}
+
+function getOcrEngineBadge(result, pt) {
+  return result?._ocrEngine === 'offline' ? (pt ? 'OCR Offline' : 'Offline OCR') : 'Gemini IA';
+}
+
+function makeScanProgressHandler(baseLabel) {
+  return (info) => {
+    const raw = typeof info === 'number' ? info : Number(info?.progress);
+    const pct = Number.isFinite(raw) ? Math.round(raw <= 1 ? raw * 100 : raw) : null;
+    showLoadingScreen(pct !== null ? `${baseLabel} (OCR Offline ${pct}%)` : baseLabel);
+  };
+}
+
 async function scanPixDirectReceiptAI() {
   const imgObj = state.pixDirectImage;
   if (!imgObj?.base64) return;
   const pt = state.currentLanguage === 'pt';
-  showLoadingScreen(pt ? 'Lendo comprovante PIX com IA...' : 'Reading PIX receipt with AI...');
+  const baseMsg = pt ? 'Lendo comprovante PIX...' : 'Reading PIX receipt...';
+  showLoadingScreen(baseMsg);
   try {
-    const data = await analyzeMachineReceiptWithAI(imgObj.base64, 'PIX Direct');
+    const data = await analyzeMachineReceiptWithAI(imgObj.base64, 'PIX Direct', {
+      onProgress: makeScanProgressHandler(baseMsg)
+    });
+    updateSalesOcrRawBox(data);
     const totalVal = Number(data?.total);
     const pixInput = document.getElementById('pix-direct');
     if (pixInput && Number.isFinite(totalVal) && totalVal >= 0) {
       pixInput.value = totalVal;
     }
     calculateLiveTotal();
+    const engine = getOcrEngineBadge(data, pt);
     showToast(
       pt
-        ? `PIX Direto preenchido: ${formatCurrency(Number.isFinite(totalVal) ? totalVal : 0)}`
-        : `Direct PIX populated: ${formatCurrency(Number.isFinite(totalVal) ? totalVal : 0)}`
+        ? `PIX Direto (${engine}): ${formatCurrency(Number.isFinite(totalVal) ? totalVal : 0)}`
+        : `Direct PIX (${engine}): ${formatCurrency(Number.isFinite(totalVal) ? totalVal : 0)}`
     );
   } catch (err) {
-    showToast('AI Scan Error: ' + err.message, true);
+    showToast('OCR Error: ' + err.message, true);
   } finally {
     hideLoadingScreen();
   }
@@ -354,9 +385,13 @@ async function scanMachineReceiptAI(safeId, streamName = '') {
   const imgObj = state.uploadedImages?.[safeId];
   if (!imgObj?.base64) return;
   const pt = state.currentLanguage === 'pt';
-  showLoadingScreen(pt ? `Lendo ${streamName || 'recibo'} com IA...` : `Reading ${streamName || 'receipt'} with AI...`);
+  const baseMsg = pt ? `Lendo ${streamName || 'recibo'}...` : `Reading ${streamName || 'receipt'}...`;
+  showLoadingScreen(baseMsg);
   try {
-    const data = await analyzeMachineReceiptWithAI(imgObj.base64, streamName);
+    const data = await analyzeMachineReceiptWithAI(imgObj.base64, streamName, {
+      onProgress: makeScanProgressHandler(baseMsg)
+    });
+    updateSalesOcrRawBox(data);
     const totalVal = Number(data?.total);
     const feeVal = Number(data?.fee);
     const inputs = Array.from(document.querySelectorAll('.dynamic-stream-input'));
@@ -372,13 +407,14 @@ async function scanMachineReceiptAI(safeId, streamName = '') {
       feeEl.value = feeVal;
     }
     calculateLiveTotal();
+    const engine = getOcrEngineBadge(data, pt);
     showToast(
       pt
-        ? `${streamName || 'Recibo'} preenchido: ${formatCurrency(Number.isFinite(totalVal) ? totalVal : 0)}`
-        : `${streamName || 'Receipt'} populated: ${formatCurrency(Number.isFinite(totalVal) ? totalVal : 0)}`
+        ? `${streamName || 'Recibo'} (${engine}): ${formatCurrency(Number.isFinite(totalVal) ? totalVal : 0)}`
+        : `${streamName || 'Receipt'} (${engine}): ${formatCurrency(Number.isFinite(totalVal) ? totalVal : 0)}`
     );
   } catch (err) {
-    showToast('AI Scan Error: ' + err.message, true);
+    showToast('OCR Error: ' + err.message, true);
   } finally {
     hideLoadingScreen();
   }
@@ -386,11 +422,16 @@ async function scanMachineReceiptAI(safeId, streamName = '') {
 
 async function scanDailyReceiptAI() {
   if (!state.currentDailyReceiptBase64) return;
-  showLoadingScreen(state.currentLanguage === 'pt' ? 'Analisando Z-Report com IA...' : 'Scanning Z-Report with AI...');
+  const pt = state.currentLanguage === 'pt';
+  const baseMsg = pt ? 'Analisando Z-Report...' : 'Scanning Z-Report...';
+  showLoadingScreen(baseMsg);
   try {
     const inputs = Array.from(document.querySelectorAll('.dynamic-stream-input'));
     const streamNames = inputs.map((el) => el.getAttribute('data-stream-name')).filter(Boolean);
-    const data = await analyzeZReportWithAI(state.currentDailyReceiptBase64, streamNames);
+    const data = await analyzeZReportWithAI(state.currentDailyReceiptBase64, streamNames, {
+      onProgress: makeScanProgressHandler(baseMsg)
+    });
+    updateSalesOcrRawBox(data);
 
     let populatedStreams = 0;
     if (data?.streams && typeof data.streams === 'object') {
@@ -433,9 +474,10 @@ async function scanDailyReceiptAI() {
     }
 
     calculateLiveTotal();
-    showToast(state.currentLanguage === 'pt' ? 'Z-Report lido com sucesso!' : 'Z-Report parsed successfully!');
+    const engine = getOcrEngineBadge(data, pt);
+    showToast(pt ? `Z-Report lido (${engine})!` : `Z-Report parsed (${engine})!`);
   } catch (err) {
-    showToast('AI Scan Error: ' + err.message, true);
+    showToast('OCR Error: ' + err.message, true);
   } finally {
     hideLoadingScreen();
   }
@@ -521,6 +563,7 @@ export function resetSubmitForm() {
   state.uploadedImages = {};
   clearPixDirectImage();
   state.currentDailyReceiptBase64 = null;
+  updateSalesOcrRawBox(null);
   const lbl = document.getElementById('lbl-upload-daily');
   if (lbl) lbl.innerText = 'Upload Z-Report';
   const btn = document.getElementById('btn-scan-daily-ai');

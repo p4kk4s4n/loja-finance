@@ -1669,3 +1669,39 @@ dialog.menu-print-dialog {
 .oreceipt-discount {
   color: #15803d;
 }
+
+/* v2.4.4 Offline OCR Preview & Settings */
+.ocr-raw-preview {
+  margin-bottom: 1rem;
+  background: var(--input-bg);
+  border: 1px dashed var(--border-color);
+  border-radius: var(--radius-sm);
+  padding: 0.6rem 0.85rem;
+}
+.ocr-raw-preview summary {
+  cursor: pointer;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+.ocr-raw-preview pre {
+  margin: 0.6rem 0 0;
+  padding: 0.65rem;
+  border-radius: var(--radius-xs);
+  background: var(--card-bg);
+  border: 1px solid var(--border-color);
+  font-size: 0.75rem;
+  line-height: 1.4;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 180px;
+  overflow-y: auto;
+}
+.ocr-offline-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-top: 0.45rem;
+  flex-wrap: wrap;
+}

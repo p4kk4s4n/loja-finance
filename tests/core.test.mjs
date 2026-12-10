@@ -29,6 +29,11 @@ import {
   sanitizeSheetCell,
   buildUnifiedSheetsLedgerRows
 } from '../js/utils.js';
+import {
+  parseMachineReceiptText,
+  parseZReportText,
+  parseExpenseReceiptText
+} from '../js/offline-ocr.js';
 import { isNewerVersion, detectGithubRepoFromUrl } from '../js/updater.js';
 import {
   computeEan13CheckDigit,
@@ -461,4 +466,73 @@ test('negative custom Misc discounts subtract accurately across orders, tally su
   assert.equal(rows[1][8], 27);
   assert.equal(rows[1][11], -5);
   assert.equal(rows[1][4], 22);
+});
+
+test('parseMachineReceiptText extracts total and fee from Brazilian POS slips and PIX screenshots', () => {
+  const posSlip = [
+    'STONE PAGAMENTOS S.A.',
+    'COMPROVANTE DE FECHAMENTO',
+    'CREDITO A VISTA   R$ 120,00',
+    'DEBITO            R$  65,40',
+    'VALOR TOTAL       R$ 185,40',
+    'TAXA MDR           R$   3,20'
+  ].join('\n');
+  const posParsed = parseMachineReceiptText(posSlip);
+  assert.equal(posParsed.total, 185.4);
+  assert.equal(posParsed.fee, 3.2);
+
+  const pixScreenshot = [
+    'Comprovante de transferencia',
+    'Valor recebido',
+    'R$ 94,50',
+    '10/12/2026 - 14:22'
+  ].join('\n');
+  const pixParsed = parseMachineReceiptText(pixScreenshot);
+  assert.equal(pixParsed.total, 94.5);
+  assert.equal(pixParsed.fee, 0);
+});
+
+test('parseZReportText maps machine streams, card, pix, cash and fees without PIX/Debit confusion', () => {
+  const zText = [
+    'FECHAMENTO DE CAIXA / Z-REPORT',
+    'Stone: R$ 410,00',
+    'Stone PIX: R$ 195,50',
+    'PagBank: 220,00',
+    'DEBITO R$ 210,00',
+    'CREDITO R$ 200,00',
+    'PIX R$ 195,50',
+    'DINHEIRO EM CAIXA R$ 150,25',
+    'TAXAS DESCONTADAS R$ 12,40'
+  ].join('\n');
+  const parsed = parseZReportText(zText, ['Stone', 'Stone PIX', 'PagBank']);
+  assert.equal(parsed.streams['Stone'], 410);
+  assert.equal(parsed.streams['Stone PIX'], 195.5);
+  assert.equal(parsed.streams['PagBank'], 220);
+  assert.equal(parsed.pix, 195.5);
+  assert.equal(parsed.cash, 150.25);
+  assert.equal(parsed.fee, 12.4);
+  assert.equal(parsed.card, 410);
+});
+
+test('parseExpenseReceiptText extracts itemized Brazilian NFC-e lines and falls back to total', () => {
+  const nfce = [
+    'SUPERMERCADO MODELO LTDA',
+    '1x COCA COLA 2L 12,50',
+    '2x ARROZ TIPO 1 5KG R$ 34,90',
+    'SUBTOTAL 47,40',
+    'VALOR TOTAL R$ 47,40'
+  ].join('\n');
+  const items = parseExpenseReceiptText(nfce, ['Food', 'Supplies', 'General']);
+  assert.ok(items.length >= 2);
+  assert.equal(items[0].amount, 12.5);
+  assert.equal(items[1].amount, 34.9);
+
+  const summaryOnly = [
+    'POSTO CENTRAL',
+    'COMBUSTIVEL DIESEL',
+    'VALOR A PAGAR R$ 89,90'
+  ].join('\n');
+  const fallback = parseExpenseReceiptText(summaryOnly, ['Supplies', 'General']);
+  assert.equal(fallback.length, 1);
+  assert.equal(fallback[0].amount, 89.9);
 });

@@ -71,6 +71,7 @@ import { applyAppUpdate, checkForUpdates } from './updater.js';
 import { syncSnapshotToGoogleSheets } from './sheets-export.js';
 import { openCameraScanner } from './scanner.js';
 import { DEFAULT_GEMINI_MODEL, testGeminiConnection } from './ai-ocr.js';
+import { isOfflineOcrCached, preloadOfflineOcrAssets } from './offline-ocr.js';
 import { renderDynamicStreams } from './ui-sales.js';
 import { populateMasterCategoryDropdown } from './ui-expenses.js';
 
@@ -229,9 +230,10 @@ export function bindSettingsEvents(onPrefsOrDashboardRefresh) {
   document.getElementById('btn-banner-update')?.addEventListener('click', applyAppUpdate);
 
   // UI Preferences
-  ['pref-theme', 'pref-palette', 'pref-fontsize', 'pref-lang', 'pref-upload-source'].forEach((id) => {
+  ['pref-theme', 'pref-palette', 'pref-fontsize', 'pref-lang', 'pref-upload-source', 'pref-ocr-mode'].forEach((id) => {
     document.getElementById(id)?.addEventListener('change', () => applyPreferencesFromForm(onPrefsOrDashboardRefresh));
   });
+  document.getElementById('btn-preload-offline-ocr')?.addEventListener('click', handlePreloadOfflineOcr);
   document.getElementById('btn-save-prefs')?.addEventListener('click', savePreferences);
 
   // Self-service Personal PIN update (all roles)
@@ -1010,8 +1012,42 @@ export function applyUploadCapturePreference(source = null) {
   });
 }
 
+export async function refreshOfflineOcrBadge() {
+  const badge = document.getElementById('offline-ocr-status-badge');
+  if (!badge) return;
+  const pt = state.currentLanguage === 'pt';
+  const cached = await isOfflineOcrCached();
+  badge.innerText = cached
+    ? pt
+      ? 'Pronto Offline (~5,3 MB)'
+      : 'Offline Ready (~5.3 MB)'
+    : pt
+      ? 'Não baixado (Online)'
+      : 'Not Cached Yet';
+}
+
+async function handlePreloadOfflineOcr() {
+  const btn = document.getElementById('btn-preload-offline-ocr');
+  const badge = document.getElementById('offline-ocr-status-badge');
+  const pt = state.currentLanguage === 'pt';
+  if (btn) btn.disabled = true;
+  try {
+    await preloadOfflineOcrAssets((info) => {
+      const pct = Math.round(Number(info?.progress ?? 0) * 100);
+      if (badge) badge.innerText = pt ? `Baixando... ${pct}%` : `Downloading... ${pct}%`;
+    });
+    await refreshOfflineOcrBadge();
+    showToast(pt ? 'Motor OCR Offline pronto para uso sem internet!' : 'Offline OCR engine cached for offline use!');
+  } catch (err) {
+    if (badge) badge.innerText = pt ? 'Falha no download' : 'Download failed';
+    showToast((pt ? 'Erro ao baixar OCR Offline: ' : 'Offline OCR download failed: ') + err.message, true);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
 export function loadPreferences(onAfterApply) {
-  let prefs = { theme: 'light', palette: 'workspace', fontSize: '100', lang: 'pt', uploadSource: 'camera' };
+  let prefs = { theme: 'light', palette: 'workspace', fontSize: '100', lang: 'pt', uploadSource: 'camera', ocrMode: 'auto' };
   try {
     const raw = localStorage.getItem('loja_finance_prefs');
     if (raw) prefs = { ...prefs, ...JSON.parse(raw) };
@@ -1026,9 +1062,11 @@ export function loadPreferences(onAfterApply) {
   setVal('pref-fontsize', prefs.fontSize);
   setVal('pref-lang', prefs.lang);
   setVal('pref-upload-source', prefs.uploadSource || 'camera');
+  setVal('pref-ocr-mode', prefs.ocrMode || 'auto');
 
   applyPreferences(prefs.theme, prefs.palette, prefs.fontSize, prefs.lang, onAfterApply);
   applyUploadCapturePreference(prefs.uploadSource || 'camera');
+  refreshOfflineOcrBadge();
 }
 
 function applyPreferencesFromForm(onAfterApply) {
@@ -1037,13 +1075,15 @@ function applyPreferencesFromForm(onAfterApply) {
   const fontSize = document.getElementById('pref-fontsize').value;
   const lang = document.getElementById('pref-lang').value;
   const uploadSource = document.getElementById('pref-upload-source')?.value || 'camera';
+  const ocrMode = document.getElementById('pref-ocr-mode')?.value || 'auto';
   try {
     const raw = localStorage.getItem('loja_finance_prefs');
     const prev = raw ? JSON.parse(raw) : {};
-    localStorage.setItem('loja_finance_prefs', JSON.stringify({ ...prev, uploadSource }));
+    localStorage.setItem('loja_finance_prefs', JSON.stringify({ ...prev, uploadSource, ocrMode }));
   } catch (_) {}
   applyUploadCapturePreference(uploadSource);
   applyPreferences(theme, palette, fontSize, lang, onAfterApply);
+  refreshOfflineOcrBadge();
 }
 
 function applyPreferences(theme, palette, fontSize, lang, onAfterApply) {
@@ -1075,7 +1115,8 @@ function savePreferences() {
     palette: document.getElementById('pref-palette').value,
     fontSize: document.getElementById('pref-fontsize').value,
     lang: document.getElementById('pref-lang').value,
-    uploadSource: document.getElementById('pref-upload-source')?.value || 'camera'
+    uploadSource: document.getElementById('pref-upload-source')?.value || 'camera',
+    ocrMode: document.getElementById('pref-ocr-mode')?.value || 'auto'
   };
   localStorage.setItem('loja_finance_prefs', JSON.stringify(prefs));
   applyUploadCapturePreference(prefs.uploadSource);
