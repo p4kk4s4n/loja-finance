@@ -65,7 +65,10 @@ export async function fetchInitialConfigAndRoster() {
     state.aiModel = aiData.geminiModel || '';
     state.sheetsConfig = {
       spreadsheetId: aiData.spreadsheetId || '',
-      googleClientId: aiData.googleClientId || ''
+      googleClientId: aiData.googleClientId || '',
+      sheetsWebhookUrl: aiData.sheetsWebhookUrl || '',
+      sheetsTabName: aiData.sheetsTabName || 'LojaFinance_Data',
+      sheetsStoreFilter: aiData.sheetsStoreFilter || 'All Stores'
     };
   }
 
@@ -148,6 +151,7 @@ export async function subscribeRealtimeData(callbacks = {}) {
       state.sheetsConfig = {
         spreadsheetId: data.spreadsheetId || '',
         googleClientId: data.googleClientId || '',
+        sheetsWebhookUrl: data.sheetsWebhookUrl || '',
         sheetsTabName: data.sheetsTabName || 'LojaFinance_Data',
         sheetsStoreFilter: data.sheetsStoreFilter || 'All Stores'
       };
@@ -349,6 +353,7 @@ export async function saveIntegrationConfigToDb({
   geminiModel,
   spreadsheetId,
   googleClientId,
+  sheetsWebhookUrl,
   sheetsTabName,
   sheetsStoreFilter
 }) {
@@ -360,6 +365,7 @@ export async function saveIntegrationConfigToDb({
       geminiModel: geminiModel || '',
       spreadsheetId: spreadsheetId || '',
       googleClientId: googleClientId || '',
+      sheetsWebhookUrl: (sheetsWebhookUrl || '').trim(),
       sheetsTabName: (sheetsTabName || '').trim() || 'LojaFinance_Data',
       sheetsStoreFilter: (sheetsStoreFilter || '').trim() || 'All Stores',
       updatedAt: new Date().toISOString()

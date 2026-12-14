@@ -8,6 +8,7 @@ import { initializeApp, cert } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
 import { google } from 'googleapis';
 import { doesMemberMatchPayday, computeTallyBreakdown, buildUnifiedSheetsLedgerRows } from '../js/utils.js';
+import { syncRowsViaWebhook } from '../js/sheets-webhook.js';
 
 function loadJsonEnv(envName) {
   const val = process.env[envName];
@@ -82,19 +83,14 @@ async function syncToGoogleSheets(db) {
   const aiDoc = await db.collection('config').doc('ai').get();
   const aiCfg = aiDoc.exists ? aiDoc.data() : {};
   const spreadsheetId = process.env.SPREADSHEET_ID || aiCfg.spreadsheetId || '';
+  const sheetsWebhookUrl = (process.env.SHEETS_WEBHOOK_URL || aiCfg.sheetsWebhookUrl || '').trim();
   const tabName = (aiCfg.sheetsTabName || 'LojaFinance_Data').toString().trim() || 'LojaFinance_Data';
   const storeFilter = (aiCfg.sheetsStoreFilter || 'All Stores').toString().trim() || 'All Stores';
   const gsCred = loadJsonEnv('GOOGLE_SHEETS_CREDENTIALS') || loadJsonEnv('FIREBASE_SERVICE_ACCOUNT');
-  if (!spreadsheetId || !gsCred) {
-    console.log('Google Sheets sync skipped (SPREADSHEET_ID or credentials not configured).');
+  if ((!spreadsheetId || !gsCred) && !sheetsWebhookUrl) {
+    console.log('Google Sheets sync skipped (no Service Account / Spreadsheet ID or Webhook URL configured).');
     return;
   }
-
-  const auth = new google.auth.GoogleAuth({
-    credentials: gsCred,
-    scopes: ['https://www.googleapis.com/auth/spreadsheets']
-  });
-  const sheets = google.sheets({ version: 'v4', auth });
 
   const [subsSnap, expSnap, tallySnap] = await Promise.all([
     db.collection('dailySubmissions').orderBy('date', 'asc').get(),
@@ -124,32 +120,51 @@ async function syncToGoogleSheets(db) {
     storeFilter
   });
 
-  // Auto-create target tab if missing (never touches existing tabs)
-  const meta = await sheets.spreadsheets.get({
-    spreadsheetId,
-    fields: 'sheets.properties.title'
-  });
-  const exists = (meta.data.sheets || []).some((s) => s?.properties?.title === tabName);
-  if (!exists) {
-    await sheets.spreadsheets.batchUpdate({
-      spreadsheetId,
-      requestBody: {
-        requests: [{ addSheet: { properties: { title: tabName } } }]
+  if (spreadsheetId && gsCred) {
+    try {
+      const auth = new google.auth.GoogleAuth({
+        credentials: gsCred,
+        scopes: ['https://www.googleapis.com/auth/spreadsheets']
+      });
+      const sheets = google.sheets({ version: 'v4', auth });
+
+      // Auto-create target tab if missing (never touches existing tabs)
+      const meta = await sheets.spreadsheets.get({
+        spreadsheetId,
+        fields: 'sheets.properties.title'
+      });
+      const exists = (meta.data.sheets || []).some((s) => s?.properties?.title === tabName);
+      if (!exists) {
+        await sheets.spreadsheets.batchUpdate({
+          spreadsheetId,
+          requestBody: {
+            requests: [{ addSheet: { properties: { title: tabName } } }]
+          }
+        });
       }
-    });
+
+      const safeTab = `'${tabName.replace(/'/g, "''")}'`;
+      const range = `${safeTab}!A:Q`;
+      await sheets.spreadsheets.values.clear({ spreadsheetId, range });
+      await sheets.spreadsheets.values.update({
+        spreadsheetId,
+        range,
+        valueInputOption: 'USER_ENTERED',
+        requestBody: { values }
+      });
+
+      console.log(`Google Sheets sync complete (Service Account): tab "${tabName}" (${values.length - 1} rows, store="${storeFilter}").`);
+      return;
+    } catch (err) {
+      if (!sheetsWebhookUrl) throw err;
+      console.warn(`Service Account Sheets sync failed (${err.message}); falling back to Apps Script Webhook...`);
+    }
   }
 
-  const safeTab = `'${tabName.replace(/'/g, "''")}'`;
-  const range = `${safeTab}!A:Q`;
-  await sheets.spreadsheets.values.clear({ spreadsheetId, range });
-  await sheets.spreadsheets.values.update({
-    spreadsheetId,
-    range,
-    valueInputOption: 'USER_ENTERED',
-    requestBody: { values }
-  });
-
-  console.log(`Google Sheets sync complete: tab "${tabName}" (${values.length - 1} rows, store="${storeFilter}").`);
+  if (sheetsWebhookUrl) {
+    const res = await syncRowsViaWebhook(sheetsWebhookUrl, tabName, values);
+    console.log(`Google Sheets sync complete (Webhook): tab "${res.tabName}" (${res.rowsWritten} rows, store="${storeFilter}").`);
+  }
 }
 
 async function main() {

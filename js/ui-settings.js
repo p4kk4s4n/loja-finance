@@ -69,6 +69,7 @@ import { generateInStoreEan13, renderBarcodeSvg } from './barcode-svg.js';
 import { openMenuPrintModal } from './menu-print.js';
 import { applyAppUpdate, checkForUpdates } from './updater.js';
 import { syncSnapshotToGoogleSheets } from './sheets-export.js';
+import { APPS_SCRIPT_WEBHOOK_SNIPPET } from './sheets-webhook.js';
 import { openCameraScanner } from './scanner.js';
 import { DEFAULT_GEMINI_MODEL, testGeminiConnection } from './ai-ocr.js';
 import { isOfflineOcrCached, preloadOfflineOcrAssets } from './offline-ocr.js';
@@ -211,6 +212,7 @@ export function bindSettingsEvents(onPrefsOrDashboardRefresh) {
   // Integrations (Gemini + Sheets)
   document.getElementById('btn-save-integrations')?.addEventListener('click', saveIntegrations);
   document.getElementById('btn-sync-sheets-now')?.addEventListener('click', syncSnapshotToGoogleSheets);
+  document.getElementById('btn-copy-sheets-script')?.addEventListener('click', handleCopySheetsScript);
   document.getElementById('btn-test-gemini')?.addEventListener('click', handleTestGeminiApi);
   document.getElementById('gemini-test-status')?.addEventListener('click', (e) => {
     const chip = e.target.closest('[data-pick-gemini-model]');
@@ -891,16 +893,41 @@ async function saveTeamRoster() {
 export function renderIntegrationInputs() {
   const gemEl = document.getElementById('set-gemini-key');
   const modEl = document.getElementById('set-gemini-model');
+  const webhookEl = document.getElementById('set-sheets-webhook-url');
+  const scriptCodeEl = document.getElementById('sheets-script-code');
   const sheetIdEl = document.getElementById('set-spreadsheet-id');
   const clientIdEl = document.getElementById('set-google-client-id');
   const tabNameEl = document.getElementById('set-sheets-tab-name');
   const sheetsStoreEl = document.getElementById('set-sheets-store-filter');
   if (gemEl) gemEl.value = state.aiApiKey || '';
   if (modEl) modEl.value = state.aiModel || DEFAULT_GEMINI_MODEL;
+  if (webhookEl) webhookEl.value = state.sheetsConfig?.sheetsWebhookUrl || '';
+  if (scriptCodeEl) scriptCodeEl.textContent = APPS_SCRIPT_WEBHOOK_SNIPPET;
   if (sheetIdEl) sheetIdEl.value = state.sheetsConfig?.spreadsheetId || '';
   if (clientIdEl) clientIdEl.value = state.sheetsConfig?.googleClientId || '';
   if (tabNameEl) tabNameEl.value = state.sheetsConfig?.sheetsTabName || 'LojaFinance_Data';
   if (sheetsStoreEl) sheetsStoreEl.value = state.sheetsConfig?.sheetsStoreFilter || 'All Stores';
+}
+
+async function handleCopySheetsScript() {
+  const pt = state.currentLanguage === 'pt';
+  const box = document.getElementById('sheets-script-preview-box');
+  const codeEl = document.getElementById('sheets-script-code');
+  if (codeEl && !codeEl.textContent.trim()) codeEl.textContent = APPS_SCRIPT_WEBHOOK_SNIPPET;
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(APPS_SCRIPT_WEBHOOK_SNIPPET);
+      if (box) box.open = true;
+      showToast(
+        pt
+          ? 'Apps Script copiado! Cole em Extensões → Apps Script da sua planilha e implante como Web App.'
+          : 'Apps Script copied! Paste into Extensions → Apps Script in your Sheet and deploy as Web App.'
+      );
+      return;
+    }
+  } catch (_) {}
+  if (box) box.open = true;
+  showToast(pt ? 'Copie o script exibido abaixo.' : 'Copy the Apps Script shown below.');
 }
 
 async function handleTestGeminiApi() {
@@ -956,6 +983,7 @@ async function saveIntegrations() {
   if (normalizeUserRole(state.currentUser?.role) !== 'admin') return;
   const geminiApiKey = document.getElementById('set-gemini-key')?.value.trim() || '';
   const geminiModel = document.getElementById('set-gemini-model')?.value.trim() || DEFAULT_GEMINI_MODEL;
+  const sheetsWebhookUrl = document.getElementById('set-sheets-webhook-url')?.value.trim() || '';
   const spreadsheetId = document.getElementById('set-spreadsheet-id')?.value.trim() || '';
   const googleClientId = document.getElementById('set-google-client-id')?.value.trim() || '';
   const sheetsTabName = document.getElementById('set-sheets-tab-name')?.value.trim() || 'LojaFinance_Data';
@@ -968,12 +996,13 @@ async function saveIntegrations() {
       geminiModel,
       spreadsheetId,
       googleClientId,
+      sheetsWebhookUrl,
       sheetsTabName,
       sheetsStoreFilter
     });
     state.aiApiKey = geminiApiKey;
     state.aiModel = geminiModel;
-    state.sheetsConfig = { spreadsheetId, googleClientId, sheetsTabName, sheetsStoreFilter };
+    state.sheetsConfig = { spreadsheetId, googleClientId, sheetsWebhookUrl, sheetsTabName, sheetsStoreFilter };
     try {
       localStorage.setItem('loja_gemini_key', geminiApiKey);
       localStorage.setItem('loja_gemini_model', geminiModel);

@@ -1,4 +1,4 @@
-const APP_VERSION = '2.4.4';
+const APP_VERSION = '2.4.5';
 const CACHE_NAME = `loja-finance-v${APP_VERSION}`;
 const OCR_CACHE_NAME = 'loja-finance-ocr-v1';
 
@@ -35,6 +35,7 @@ const APP_SHELL_ASSETS = [
   './js/menu-print.js',
   './js/order-receipt.js',
   './js/updater.js',
+  './js/sheets-webhook.js',
   './js/sheets-export.js',
   './js/ui-sales.js',
   './js/ui-tally.js',

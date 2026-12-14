@@ -1705,3 +1705,9 @@ dialog.menu-print-dialog {
   margin-top: 0.45rem;
   flex-wrap: wrap;
 }
+.sheets-script-steps {
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+  margin: 0.5rem 0 0;
+  line-height: 1.45;
+}

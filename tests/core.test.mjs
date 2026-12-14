@@ -34,6 +34,12 @@ import {
   parseZReportText,
   parseExpenseReceiptText
 } from '../js/offline-ocr.js';
+import {
+  APPS_SCRIPT_WEBHOOK_SNIPPET,
+  validateAppsScriptWebhookUrl,
+  validateGoogleOAuthClientId,
+  syncRowsViaWebhook
+} from '../js/sheets-webhook.js';
 import { isNewerVersion, detectGithubRepoFromUrl } from '../js/updater.js';
 import {
   computeEan13CheckDigit,
@@ -535,4 +541,81 @@ test('parseExpenseReceiptText extracts itemized Brazilian NFC-e lines and falls 
   const fallback = parseExpenseReceiptText(summaryOnly, ['Supplies', 'General']);
   assert.equal(fallback.length, 1);
   assert.equal(fallback[0].amount, 89.9);
+});
+
+test('validateAppsScriptWebhookUrl validates /exec URLs and rejects spreadsheets or /dev URLs', () => {
+  assert.match(APPS_SCRIPT_WEBHOOK_SNIPPET, /function doPost\(/);
+  assert.equal(
+    validateAppsScriptWebhookUrl('https://script.google.com/macros/s/AKfycbx12345_abc/exec').ok,
+    true
+  );
+  assert.equal(
+    validateAppsScriptWebhookUrl('https://script.google.com/a/macros/domain.com/s/AKfycbx12345/exec').ok,
+    true
+  );
+
+  const devRes = validateAppsScriptWebhookUrl('https://script.google.com/macros/s/AKfycbx123/dev');
+  assert.equal(devRes.ok, false);
+  assert.match(devRes.error, /\/exec/);
+
+  const sheetRes = validateAppsScriptWebhookUrl('https://docs.google.com/spreadsheets/d/12345/edit');
+  assert.equal(sheetRes.ok, false);
+  assert.match(sheetRes.error, /script\.google\.com/);
+
+  assert.equal(validateAppsScriptWebhookUrl('').ok, false);
+});
+
+test('validateGoogleOAuthClientId rejects service account emails and numeric IDs before OAuth popup', () => {
+  assert.equal(
+    validateGoogleOAuthClientId('123456789012-abc123def456.apps.googleusercontent.com').ok,
+    true
+  );
+
+  const svcEmailRes = validateGoogleOAuthClientId('firebase-adminsdk-fbsvc@loja-finance.iam.gserviceaccount.com');
+  assert.equal(svcEmailRes.ok, false);
+  assert.match(svcEmailRes.error, /401|Service Account/i);
+
+  const numericRes = validateGoogleOAuthClientId('109876543210987654321');
+  assert.equal(numericRes.ok, false);
+  assert.match(numericRes.error, /apps\.googleusercontent\.com/);
+});
+
+test('syncRowsViaWebhook posts text/plain JSON payload and handles success, login HTML, and error JSON', async () => {
+  const url = 'https://script.google.com/macros/s/AKfycbxValidTest/exec';
+  let captured = null;
+  const okRes = await syncRowsViaWebhook(
+    url,
+    'LojaFinance_Data',
+    [['Date', 'Amount'], ['2026-12-14', 100]],
+    {
+      fetchImpl: async (targetUrl, opts) => {
+        captured = { targetUrl, opts };
+        return new Response(JSON.stringify({ ok: true, tabName: 'LojaFinance_Data', rowsWritten: 1 }), {
+          status: 200
+        });
+      }
+    }
+  );
+  assert.equal(okRes.ok, true);
+  assert.equal(okRes.rowsWritten, 1);
+  assert.equal(captured.targetUrl, url);
+  assert.equal(captured.opts.headers['Content-Type'], 'text/plain;charset=utf-8');
+  assert.deepEqual(JSON.parse(captured.opts.body), {
+    tabName: 'LojaFinance_Data',
+    rows: [['Date', 'Amount'], ['2026-12-14', 100]]
+  });
+
+  await assert.rejects(
+    syncRowsViaWebhook(url, 'LojaFinance_Data', [['Date']], {
+      fetchImpl: async () => new Response('<html><title>Sign in</title>accounts.google.com</html>', { status: 200 })
+    }),
+    /Anyone/i
+  );
+
+  await assert.rejects(
+    syncRowsViaWebhook(url, 'LojaFinance_Data', [['Date']], {
+      fetchImpl: async () => new Response(JSON.stringify({ ok: false, error: 'Sheet locked' }), { status: 200 })
+    }),
+    /Sheet locked/
+  );
 });

@@ -1,4 +1,4 @@
-// CSV offline export & optional Admin-only Google Identity Services OAuth sync to Google Sheets
+// CSV offline export, Apps Script Webhook (primary) & optional Google Identity Services OAuth fallback
 import { state } from './state.js';
 import {
   buildUnifiedSheetsLedgerRows,
@@ -11,6 +11,11 @@ import {
   stripRoleSuffix
 } from './utils.js';
 import { backfillMissingTallyBreakdowns } from './db.js';
+import {
+  validateAppsScriptWebhookUrl,
+  validateGoogleOAuthClientId,
+  syncRowsViaWebhook
+} from './sheets-webhook.js';
 
 export function exportHistoryCSV() {
   const pt = state.currentLanguage === 'pt';
@@ -156,48 +161,95 @@ export async function syncSnapshotToGoogleSheets() {
     showToast('Admin access required.', true);
     return;
   }
+  const pt = state.currentLanguage === 'pt';
   const cfg = state.sheetsConfig || {};
+  const sheetsWebhookUrl = (document.getElementById('set-sheets-webhook-url')?.value || cfg.sheetsWebhookUrl || '').trim();
   const spreadsheetId = (document.getElementById('set-spreadsheet-id')?.value || cfg.spreadsheetId || '').trim();
   const googleClientId = (document.getElementById('set-google-client-id')?.value || cfg.googleClientId || '').trim();
   const tabName = (document.getElementById('set-sheets-tab-name')?.value || cfg.sheetsTabName || 'LojaFinance_Data').trim() || 'LojaFinance_Data';
   const storeFilter = (document.getElementById('set-sheets-store-filter')?.value || cfg.sheetsStoreFilter || 'All Stores').trim() || 'All Stores';
 
-  if (!spreadsheetId || !googleClientId) {
-    showToast(
-      state.currentLanguage === 'pt'
-        ? 'Configure o Spreadsheet ID e Google OAuth Client ID nos Ajustes.'
-        : 'Configure Spreadsheet ID and Google OAuth Client ID in Settings first.',
-      true
-    );
+  if (sheetsWebhookUrl) {
+    const webhookCheck = validateAppsScriptWebhookUrl(sheetsWebhookUrl, state.currentLanguage);
+    if (!webhookCheck.ok) {
+      showToast(webhookCheck.error, true);
+      return;
+    }
+    try {
+      showLoadingScreen(pt ? 'Enviando para Google Sheets via Webhook...' : 'Syncing to Google Sheets via Webhook...');
+      await backfillMissingTallyBreakdowns(state.tallyDays || [], true);
+
+      const rows = buildUnifiedSheetsLedgerRows({
+        submissions: state.rawSubmissions || [],
+        expenses: state.rawExpenses || [],
+        tallyDays: state.tallyDays || [],
+        storeFilter
+      });
+
+      const res = await syncRowsViaWebhook(sheetsWebhookUrl, tabName, rows, { lang: state.currentLanguage });
+      showToast(
+        pt
+          ? `Aba "${res.tabName}" sincronizada via Webhook (${res.rowsWritten} registros)!`
+          : `Tab "${res.tabName}" synced via Webhook (${res.rowsWritten} rows)!`
+      );
+    } catch (err) {
+      showToast('Sheets Webhook Sync Failed: ' + err.message, true);
+    } finally {
+      hideLoadingScreen();
+    }
     return;
   }
 
-  try {
-    showLoadingScreen(state.currentLanguage === 'pt' ? 'Conectando ao Google Sheets...' : 'Syncing to Google Sheets...');
-    await loadGisScript();
-    const token = await getOAuthAccessToken(googleClientId);
+  if (googleClientId) {
+    const clientCheck = validateGoogleOAuthClientId(googleClientId, state.currentLanguage);
+    if (!clientCheck.ok) {
+      showToast(clientCheck.error, true);
+      return;
+    }
+    if (!spreadsheetId) {
+      showToast(
+        pt
+          ? 'Informe o Spreadsheet ID para sincronizar via OAuth.'
+          : 'Enter a Backup Google Spreadsheet ID to sync via OAuth.',
+        true
+      );
+      return;
+    }
+    try {
+      showLoadingScreen(pt ? 'Conectando ao Google Sheets...' : 'Syncing to Google Sheets...');
+      await loadGisScript();
+      const token = await getOAuthAccessToken(clientCheck.clientId);
 
-    await backfillMissingTallyBreakdowns(state.tallyDays || [], true);
+      await backfillMissingTallyBreakdowns(state.tallyDays || [], true);
 
-    const rows = buildUnifiedSheetsLedgerRows({
-      submissions: state.rawSubmissions || [],
-      expenses: state.rawExpenses || [],
-      tallyDays: state.tallyDays || [],
-      storeFilter
-    });
+      const rows = buildUnifiedSheetsLedgerRows({
+        submissions: state.rawSubmissions || [],
+        expenses: state.rawExpenses || [],
+        tallyDays: state.tallyDays || [],
+        storeFilter
+      });
 
-    await ensureSheetTabExists(spreadsheetId, token, tabName);
-    const safeTab = `'${tabName.replace(/'/g, "''")}'`;
-    await writeSheetRange(spreadsheetId, token, `${safeTab}!A:Q`, rows);
+      await ensureSheetTabExists(spreadsheetId, token, tabName);
+      const safeTab = `'${tabName.replace(/'/g, "''")}'`;
+      await writeSheetRange(spreadsheetId, token, `${safeTab}!A:Q`, rows);
 
-    showToast(
-      state.currentLanguage === 'pt'
-        ? `Aba "${tabName}" sincronizada (${rows.length - 1} registros)!`
-        : `Tab "${tabName}" synced (${rows.length - 1} rows)!`
-    );
-  } catch (err) {
-    showToast('Sheets Sync Failed: ' + err.message, true);
-  } finally {
-    hideLoadingScreen();
+      showToast(
+        pt
+          ? `Aba "${tabName}" sincronizada (${rows.length - 1} registros)!`
+          : `Tab "${tabName}" synced (${rows.length - 1} rows)!`
+      );
+    } catch (err) {
+      showToast('Sheets Sync Failed: ' + err.message, true);
+    } finally {
+      hideLoadingScreen();
+    }
+    return;
   }
+
+  showToast(
+    pt
+      ? 'Configure a URL do Google Apps Script Webhook (recomendado) ou o OAuth Client ID nos Ajustes.'
+      : 'Configure the Google Apps Script Webhook URL (recommended) or OAuth Client ID in Settings first.',
+    true
+  );
 }
