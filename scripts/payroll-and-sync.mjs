@@ -162,7 +162,7 @@ async function syncToGoogleSheets(db) {
   }
 
   if (sheetsWebhookUrl) {
-    const res = await syncRowsViaWebhook(sheetsWebhookUrl, tabName, values);
+    const res = await syncRowsViaWebhook(sheetsWebhookUrl, tabName, values, { spreadsheetId });
     console.log(`Google Sheets sync complete (Webhook): tab "${res.tabName}" (${res.rowsWritten} rows, store="${storeFilter}").`);
   }
 }

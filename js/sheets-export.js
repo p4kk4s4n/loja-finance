@@ -186,11 +186,15 @@ export async function syncSnapshotToGoogleSheets() {
         storeFilter
       });
 
-      const res = await syncRowsViaWebhook(sheetsWebhookUrl, tabName, rows, { lang: state.currentLanguage });
+      const res = await syncRowsViaWebhook(sheetsWebhookUrl, tabName, rows, {
+        spreadsheetId,
+        lang: state.currentLanguage
+      });
+      const destLabel = res.spreadsheetName ? `${res.spreadsheetName} → ${res.tabName}` : res.tabName;
       showToast(
         pt
-          ? `Aba "${res.tabName}" sincronizada via Webhook (${res.rowsWritten} registros)!`
-          : `Tab "${res.tabName}" synced via Webhook (${res.rowsWritten} rows)!`
+          ? `Aba "${destLabel}" sincronizada via Webhook (${res.rowsWritten} registros)!`
+          : `Tab "${destLabel}" synced via Webhook (${res.rowsWritten} rows)!`
       );
     } catch (err) {
       showToast('Sheets Webhook Sync Failed: ' + err.message, true);

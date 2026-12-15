@@ -29,7 +29,7 @@
       <div class="brand">
         <div class="brand-icon"><i class="fa-solid fa-chart-line"></i></div>
         <div class="brand-name">Loja Finance</div>
-        <span id="header-version-pill" class="version-pill">v2.4.5</span>
+        <span id="header-version-pill" class="version-pill">v2.4.6</span>
       </div>
 
       <div class="user-info">
@@ -849,11 +849,11 @@
           <div class="calc-container" style="margin-bottom:1.25rem;">
             <div class="calc-row">
               <span data-i18n="upd_current">Installed Version:</span>
-              <strong id="upd-current-ver">v2.4.5</strong>
+              <strong id="upd-current-ver">v2.4.6</strong>
             </div>
             <div class="calc-row">
               <span data-i18n="upd_latest">Latest on GitHub:</span>
-              <strong id="upd-latest-ver">v2.4.5</strong>
+              <strong id="upd-latest-ver">v2.4.6</strong>
             </div>
             <div class="calc-row">
               <label class="toggle-switch" for="pref-auto-update">
@@ -1060,10 +1060,14 @@
                   <button id="btn-copy-sheets-script" type="button" class="btn-secondary" style="white-space:nowrap;">
                     <i class="fa-solid fa-copy"></i> <span data-i18n="set_sheets_copy_script_btn">Copy Apps Script</span>
                   </button>
+                  <button id="btn-test-sheets-webhook" type="button" class="btn-secondary" style="white-space:nowrap;">
+                    <i class="fa-solid fa-vial"></i> <span data-i18n="set_sheets_test_btn">Test Webhook</span>
+                  </button>
                 </div>
+                <div id="sheets-webhook-test-status" class="gemini-test-status hidden" style="margin-top:0.45rem;" aria-live="polite"></div>
                 <details class="ocr-raw-preview" id="sheets-script-preview-box" style="margin-top:0.5rem; margin-bottom:0;">
                   <summary data-i18n="set_sheets_script_summary">Apps Script Setup (4 Steps — No OAuth Needed)</summary>
-                  <p class="sheets-script-steps" data-i18n="set_sheets_script_steps">1. Open your Google Sheet → Extensions → Apps Script. 2. Paste the script below and save. 3. Click Deploy → New deployment → Web app (Execute as: Me, Who has access: Anyone). 4. Copy the /exec URL and paste it above.</p>
+                  <p class="sheets-script-steps" data-i18n="set_sheets_script_steps">1. Open Extensions → Apps Script in Google Sheets. 2. Select all &amp; replace with the script below, then save. 3. Click Deploy → New deployment (or Manage deployments → Edit → Version: New version) → Web app (Execute as: Me, Who has access: Anyone). 4. Copy the /exec URL and paste it above.</p>
                   <pre id="sheets-script-code"></pre>
                 </details>
               </div>

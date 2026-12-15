@@ -69,7 +69,7 @@ import { generateInStoreEan13, renderBarcodeSvg } from './barcode-svg.js';
 import { openMenuPrintModal } from './menu-print.js';
 import { applyAppUpdate, checkForUpdates } from './updater.js';
 import { syncSnapshotToGoogleSheets } from './sheets-export.js';
-import { APPS_SCRIPT_WEBHOOK_SNIPPET } from './sheets-webhook.js';
+import { APPS_SCRIPT_WEBHOOK_SNIPPET, testAppsScriptWebhook } from './sheets-webhook.js';
 import { openCameraScanner } from './scanner.js';
 import { DEFAULT_GEMINI_MODEL, testGeminiConnection } from './ai-ocr.js';
 import { isOfflineOcrCached, preloadOfflineOcrAssets } from './offline-ocr.js';
@@ -213,6 +213,7 @@ export function bindSettingsEvents(onPrefsOrDashboardRefresh) {
   document.getElementById('btn-save-integrations')?.addEventListener('click', saveIntegrations);
   document.getElementById('btn-sync-sheets-now')?.addEventListener('click', syncSnapshotToGoogleSheets);
   document.getElementById('btn-copy-sheets-script')?.addEventListener('click', handleCopySheetsScript);
+  document.getElementById('btn-test-sheets-webhook')?.addEventListener('click', handleTestSheetsWebhook);
   document.getElementById('btn-test-gemini')?.addEventListener('click', handleTestGeminiApi);
   document.getElementById('gemini-test-status')?.addEventListener('click', (e) => {
     const chip = e.target.closest('[data-pick-gemini-model]');
@@ -928,6 +929,40 @@ async function handleCopySheetsScript() {
   } catch (_) {}
   if (box) box.open = true;
   showToast(pt ? 'Copie o script exibido abaixo.' : 'Copy the Apps Script shown below.');
+}
+
+async function handleTestSheetsWebhook() {
+  const btn = document.getElementById('btn-test-sheets-webhook');
+  const statusEl = document.getElementById('sheets-webhook-test-status');
+  const url = (document.getElementById('set-sheets-webhook-url')?.value || '').trim();
+  const pt = state.currentLanguage === 'pt';
+
+  if (!statusEl) return;
+  statusEl.className = 'gemini-test-status';
+  statusEl.textContent = pt ? 'Testando Apps Script Webhook...' : 'Testing Apps Script Webhook...';
+  if (btn) btn.disabled = true;
+
+  try {
+    const res = await testAppsScriptWebhook(url, { lang: state.currentLanguage });
+    if (res.ok) {
+      statusEl.className = 'gemini-test-status gemini-test-status--ok';
+      statusEl.innerHTML = `<i class="fa-solid fa-circle-check"></i> <strong>${
+        pt ? 'Webhook ativo!' : 'Webhook active!'
+      }</strong> ${escapeHtml(res.service)} · ${res.latencyMs}ms`;
+    } else {
+      statusEl.className = 'gemini-test-status gemini-test-status--err';
+      const openLink = /^https:\/\//i.test(url)
+        ? ` <a href="${escapeHtml(url)}" target="_blank" rel="noopener" style="font-weight:600; text-decoration:underline; margin-left:0.35rem;">${
+            pt ? 'Abrir URL ↗' : 'Open URL ↗'
+          }</a>`
+        : '';
+      statusEl.innerHTML = `<i class="fa-solid fa-circle-xmark"></i> <strong>${
+        pt ? 'Falha' : 'Failed'
+      }:</strong> ${escapeHtml(res.error)}${openLink}`;
+    }
+  } finally {
+    if (btn) btn.disabled = false;
+  }
 }
 
 async function handleTestGeminiApi() {

@@ -38,6 +38,7 @@ import {
   APPS_SCRIPT_WEBHOOK_SNIPPET,
   validateAppsScriptWebhookUrl,
   validateGoogleOAuthClientId,
+  testAppsScriptWebhook,
   syncRowsViaWebhook
 } from '../js/sheets-webhook.js';
 import { isNewerVersion, detectGithubRepoFromUrl } from '../js/updater.js';
@@ -543,8 +544,9 @@ test('parseExpenseReceiptText extracts itemized Brazilian NFC-e lines and falls 
   assert.equal(fallback[0].amount, 89.9);
 });
 
-test('validateAppsScriptWebhookUrl validates /exec URLs and rejects spreadsheets or /dev URLs', () => {
+test('validateAppsScriptWebhookUrl validates /exec URLs and rejects spreadsheets, /edit, or /dev URLs', () => {
   assert.match(APPS_SCRIPT_WEBHOOK_SNIPPET, /function doPost\(/);
+  assert.match(APPS_SCRIPT_WEBHOOK_SNIPPET, /SpreadsheetApp\.openById/);
   assert.equal(
     validateAppsScriptWebhookUrl('https://script.google.com/macros/s/AKfycbx12345_abc/exec').ok,
     true
@@ -553,6 +555,10 @@ test('validateAppsScriptWebhookUrl validates /exec URLs and rejects spreadsheets
     validateAppsScriptWebhookUrl('https://script.google.com/a/macros/domain.com/s/AKfycbx12345/exec').ok,
     true
   );
+
+  const editRes = validateAppsScriptWebhookUrl('https://script.google.com/u/0/home/projects/1LaZKI3t5gp/edit');
+  assert.equal(editRes.ok, false);
+  assert.match(editRes.error, /\/edit|Manage deployments/);
 
   const devRes = validateAppsScriptWebhookUrl('https://script.google.com/macros/s/AKfycbx123/dev');
   assert.equal(devRes.ok, false);
@@ -565,11 +571,15 @@ test('validateAppsScriptWebhookUrl validates /exec URLs and rejects spreadsheets
   assert.equal(validateAppsScriptWebhookUrl('').ok, false);
 });
 
-test('validateGoogleOAuthClientId rejects service account emails and numeric IDs before OAuth popup', () => {
+test('validateGoogleOAuthClientId strips accidental https:// prefix and rejects service account IDs', () => {
   assert.equal(
     validateGoogleOAuthClientId('123456789012-abc123def456.apps.googleusercontent.com').ok,
     true
   );
+
+  const httpsStripped = validateGoogleOAuthClientId('https://37690286729-abc123.apps.googleusercontent.com/');
+  assert.equal(httpsStripped.ok, true);
+  assert.equal(httpsStripped.clientId, '37690286729-abc123.apps.googleusercontent.com');
 
   const svcEmailRes = validateGoogleOAuthClientId('firebase-adminsdk-fbsvc@loja-finance.iam.gserviceaccount.com');
   assert.equal(svcEmailRes.ok, false);
@@ -580,7 +590,7 @@ test('validateGoogleOAuthClientId rejects service account emails and numeric IDs
   assert.match(numericRes.error, /apps\.googleusercontent\.com/);
 });
 
-test('syncRowsViaWebhook posts text/plain JSON payload and handles success, login HTML, and error JSON', async () => {
+test('syncRowsViaWebhook posts spreadsheetId + text/plain JSON payload and handles network/error responses', async () => {
   const url = 'https://script.google.com/macros/s/AKfycbxValidTest/exec';
   let captured = null;
   const okRes = await syncRowsViaWebhook(
@@ -588,22 +598,35 @@ test('syncRowsViaWebhook posts text/plain JSON payload and handles success, logi
     'LojaFinance_Data',
     [['Date', 'Amount'], ['2026-12-14', 100]],
     {
+      spreadsheetId: '1mVDcX1QxpzfG39RZRbd',
       fetchImpl: async (targetUrl, opts) => {
         captured = { targetUrl, opts };
-        return new Response(JSON.stringify({ ok: true, tabName: 'LojaFinance_Data', rowsWritten: 1 }), {
-          status: 200
-        });
+        return new Response(
+          JSON.stringify({ ok: true, spreadsheetName: 'My Sheet', tabName: 'LojaFinance_Data', rowsWritten: 1 }),
+          { status: 200 }
+        );
       }
     }
   );
   assert.equal(okRes.ok, true);
   assert.equal(okRes.rowsWritten, 1);
+  assert.equal(okRes.spreadsheetName, 'My Sheet');
   assert.equal(captured.targetUrl, url);
   assert.equal(captured.opts.headers['Content-Type'], 'text/plain;charset=utf-8');
   assert.deepEqual(JSON.parse(captured.opts.body), {
+    spreadsheetId: '1mVDcX1QxpzfG39RZRbd',
     tabName: 'LojaFinance_Data',
     rows: [['Date', 'Amount'], ['2026-12-14', 100]]
   });
+
+  await assert.rejects(
+    syncRowsViaWebhook(url, 'LojaFinance_Data', [['Date']], {
+      fetchImpl: async () => {
+        throw new TypeError('Failed to fetch');
+      }
+    }),
+    /Manage deployments|New version/i
+  );
 
   await assert.rejects(
     syncRowsViaWebhook(url, 'LojaFinance_Data', [['Date']], {
@@ -618,4 +641,22 @@ test('syncRowsViaWebhook posts text/plain JSON payload and handles success, logi
     }),
     /Sheet locked/
   );
+});
+
+test('testAppsScriptWebhook verifies GET healthcheck and diagnoses Failed to fetch', async () => {
+  const url = 'https://script.google.com/macros/s/AKfycbxHealth/exec';
+  const okRes = await testAppsScriptWebhook(url, {
+    fetchImpl: async () =>
+      new Response(JSON.stringify({ ok: true, service: 'Loja Finance Sheets Webhook' }), { status: 200 })
+  });
+  assert.equal(okRes.ok, true);
+  assert.equal(okRes.service, 'Loja Finance Sheets Webhook');
+
+  const failRes = await testAppsScriptWebhook(url, {
+    fetchImpl: async () => {
+      throw new TypeError('Failed to fetch');
+    }
+  });
+  assert.equal(failRes.ok, false);
+  assert.match(failRes.error, /Manage deployments|New version/i);
 });
