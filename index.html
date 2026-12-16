@@ -29,7 +29,7 @@
       <div class="brand">
         <div class="brand-icon"><i class="fa-solid fa-chart-line"></i></div>
         <div class="brand-name">Loja Finance</div>
-        <span id="header-version-pill" class="version-pill">v2.4.7</span>
+        <span id="header-version-pill" class="version-pill">v2.4.8</span>
       </div>
 
       <div class="user-info">
@@ -158,9 +158,14 @@
                 </button>
                 <button id="btn-tally-today" type="button" class="btn-secondary" style="padding:0.45rem 0.75rem; font-size:0.82rem;" data-i18n="tally_today_btn">Hoje</button>
               </div>
-              <button id="btn-tally-edit-log" type="button" class="btn-secondary" style="display:none;">
-                <i class="fa-solid fa-clock-rotate-left"></i> <span data-i18n="tally_audit_btn">Log de Edições</span>
-              </button>
+              <div style="display:flex; gap:0.5rem; flex-wrap:wrap;">
+                <button id="btn-tally-hist-past-summary" type="button" class="btn-secondary" style="display:none;">
+                  <i class="fa-solid fa-clipboard-list"></i> <span data-i18n="tally_past_summary_btn">Lançar Resumo do Dia</span>
+                </button>
+                <button id="btn-tally-edit-log" type="button" class="btn-secondary" style="display:none;">
+                  <i class="fa-solid fa-clock-rotate-left"></i> <span data-i18n="tally_audit_btn">Log de Edições</span>
+                </button>
+              </div>
             </div>
 
             <div class="metrics-grid" style="margin-bottom:1.25rem;">
@@ -270,6 +275,9 @@
                 </button>
                 <button type="button" class="btn-submit" id="btn-scan-daily-ai" style="padding:0.5rem 1rem; font-size:0.85rem; background:linear-gradient(135deg,#10b981,#06b6d4); display:none;">
                   <i class="fa-solid fa-wand-magic-sparkles"></i> Scan with AI
+                </button>
+                <button type="button" class="btn-secondary" id="btn-open-past-comanda" style="display:none;">
+                  <i class="fa-solid fa-clipboard-list"></i> <span data-i18n="sales_past_comanda_btn">Resumo Comanda (Data Anterior)</span>
                 </button>
               </div>
             </div>
@@ -849,11 +857,11 @@
           <div class="calc-container" style="margin-bottom:1.25rem;">
             <div class="calc-row">
               <span data-i18n="upd_current">Installed Version:</span>
-              <strong id="upd-current-ver">v2.4.7</strong>
+              <strong id="upd-current-ver">v2.4.8</strong>
             </div>
             <div class="calc-row">
               <span data-i18n="upd_latest">Latest on GitHub:</span>
-              <strong id="upd-latest-ver">v2.4.7</strong>
+              <strong id="upd-latest-ver">v2.4.8</strong>
             </div>
             <div class="calc-row">
               <label class="toggle-switch" for="pref-auto-update">
@@ -1256,6 +1264,82 @@
       </div>
       <div id="tally-edit-log-list" class="calc-container" style="max-height:60vh; overflow-y:auto;"></div>
     </div>
+  </dialog>
+
+  <!-- Past-Date Comanda Summary Modal (Partner / Admin Only) -->
+  <dialog id="past-comanda-modal" class="app-dialog" style="max-width:540px;">
+    <form id="past-comanda-form" class="glass-card" style="padding:1.4rem;">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.65rem;">
+        <h3 class="glass-card-title" style="margin:0;">
+          <i class="fa-solid fa-clipboard-list" style="color:var(--primary);"></i>
+          <span data-i18n="past_comanda_title">Resumo da Comanda (Data Anterior)</span>
+        </h3>
+        <button id="btn-close-past-comanda" type="button" class="btn-secondary" style="padding:0.35rem 0.7rem;" aria-label="Fechar">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      </div>
+      <div id="past-comanda-existing-warn" class="gemini-test-status gemini-test-status--err hidden" style="margin-bottom:0.85rem;"></div>
+      <div class="form-grid" style="margin-bottom:0.85rem;">
+        <div class="form-group">
+          <label for="past-comanda-store" data-i18n="daily_store">Store Location</label>
+          <select id="past-comanda-store" required></select>
+        </div>
+        <div class="form-group">
+          <label for="past-comanda-date" data-i18n="daily_date">Working Date</label>
+          <input type="date" id="past-comanda-date" required>
+        </div>
+        <div class="form-group">
+          <label for="past-comanda-p22" id="lbl-past-p22">Pratos R$22 (Qtd)</label>
+          <input type="number" id="past-comanda-p22" min="0" step="1" value="0">
+        </div>
+        <div class="form-group">
+          <label for="past-comanda-p27" id="lbl-past-p27">Pratos R$27 (Qtd)</label>
+          <input type="number" id="past-comanda-p27" min="0" step="1" value="0">
+        </div>
+        <div class="form-group">
+          <label for="past-comanda-salgados" id="lbl-past-salgados">Salgados (R$)</label>
+          <div class="currency-field">
+            <span class="currency-prefix">R$</span>
+            <input type="text" inputmode="decimal" id="past-comanda-salgados" placeholder="0,00">
+          </div>
+        </div>
+        <div class="form-group">
+          <label for="past-comanda-drinks" id="lbl-past-drinks">Bebidas / Cervejas / Pingas (R$)</label>
+          <div class="currency-field">
+            <span class="currency-prefix">R$</span>
+            <input type="text" inputmode="decimal" id="past-comanda-drinks" placeholder="0,00">
+          </div>
+        </div>
+        <div class="form-group">
+          <label for="past-comanda-doces" id="lbl-past-doces">Doces (R$)</label>
+          <div class="currency-field">
+            <span class="currency-prefix">R$</span>
+            <input type="text" inputmode="decimal" id="past-comanda-doces" placeholder="0,00">
+          </div>
+        </div>
+        <div class="form-group">
+          <label for="past-comanda-other" id="lbl-past-other">Outros (R$)</label>
+          <div class="currency-field">
+            <span class="currency-prefix">R$</span>
+            <input type="text" inputmode="decimal" id="past-comanda-other" placeholder="0,00">
+          </div>
+        </div>
+        <div class="form-group form-grid-full">
+          <label for="past-comanda-notes" id="lbl-past-notes">Observações (Opcional)</label>
+          <input type="text" id="past-comanda-notes" placeholder="Ex: Caderno do dia...">
+        </div>
+      </div>
+      <div class="calc-row" style="margin-bottom:1rem;">
+        <span id="lbl-past-total">Total do Resumo:</span>
+        <strong id="past-comanda-live-total" style="font-size:1.15rem; color:var(--accent);">R$ 0,00</strong>
+      </div>
+      <div style="display:flex; justify-content:flex-end; gap:0.65rem; flex-wrap:wrap;">
+        <button id="btn-cancel-past-comanda" type="button" class="btn-secondary" data-i18n="btn_cancel">Cancelar</button>
+        <button id="btn-save-past-comanda" type="submit" class="btn-submit">
+          <i class="fa-solid fa-check"></i> <span data-i18n="past_comanda_save_btn">Salvar Resumo</span>
+        </button>
+      </div>
+    </form>
   </dialog>
 
   <!-- Printable Menu Preview Modal -->

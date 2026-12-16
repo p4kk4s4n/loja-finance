@@ -26,6 +26,8 @@ import {
   normalizeSocialUrl,
   buildWhatsAppLink,
   computeTallyBreakdown,
+  buildPastComandaSummaryLines,
+  computeEffectiveTallyDayMetrics,
   sanitizeSheetCell,
   buildUnifiedSheetsLedgerRows
 } from '../js/utils.js';
@@ -371,11 +373,12 @@ test('normalizeSocialUrl and buildWhatsAppLink normalize handles and BR WhatsApp
   assert.equal(buildWhatsAppLink('12345'), '');
 });
 
-test('computeTallyBreakdown categorizes plates R$27/R$22 and sums category R$ buckets', () => {
+test('computeTallyBreakdown separates Salgados from Food and counts R$27/R$22 plates', () => {
   const bd = computeTallyBreakdown([
     { name: 'Prato de Bife', category: 'Comida', price: 27, qty: 2, voided: false },
     { name: 'Prato de Frango', category: 'Comida', price: 22, qty: 3, voided: false },
     { name: 'Pastel', category: 'Comida', price: 10, qty: 1, voided: false },
+    { name: 'Coxinha Especial', category: 'Salgados', price: 27, qty: 1, voided: false },
     { name: 'Heineken 600ml', category: 'Cervejas', price: 15, qty: 2, voided: false },
     { name: 'Coca-Cola', category: 'Bebidas', price: 8, qty: 1, voided: false },
     { name: 'Cachaça', category: 'Pinga', price: 6, qty: 2, voided: false },
@@ -385,10 +388,52 @@ test('computeTallyBreakdown categorizes plates R$27/R$22 and sums category R$ bu
   ]);
   assert.equal(bd.plates27Qty, 2);
   assert.equal(bd.plates22Qty, 3);
-  assert.equal(bd.comidaTotal, 130); // 54 + 66 + 10
+  assert.equal(bd.comidaTotal, 120); // 54 + 66 (excludes Pastel/Salgados)
+  assert.equal(bd.salgadosTotal, 37); // 10 + 27 (never increments R$27 plate count)
   assert.equal(bd.drinksTotal, 50); // 30 + 8 + 12
   assert.equal(bd.docesTotal, 20);
   assert.equal(bd.otherTotal, 14);
+});
+
+test('buildPastComandaSummaryLines & computeEffectiveTallyDayMetrics enforce visibility-only unless summary > itemized', () => {
+  const summaryLines = buildPastComandaSummaryLines({
+    plates22Qty: 2,
+    plates27Qty: 3,
+    salgadosTotal: 27,
+    drinksTotal: 50,
+    docesTotal: 15,
+    otherTotal: 10
+  });
+  // Total = 44 + 81 + 27 + 50 + 15 + 10 = 227
+  const summaryOnly = computeEffectiveTallyDayMetrics(summaryLines);
+  assert.equal(summaryOnly.effectiveSource, 'summary');
+  assert.equal(summaryOnly.total, 227);
+  assert.equal(summaryOnly.plates22Qty, 2);
+  assert.equal(summaryOnly.plates27Qty, 3); // R$27 Salgados never increments plate count
+  assert.equal(summaryOnly.comidaTotal, 125);
+  assert.equal(summaryOnly.salgadosTotal, 27);
+  assert.equal(summaryOnly.drinksTotal, 50);
+  assert.equal(summaryOnly.docesTotal, 15);
+  assert.equal(summaryOnly.otherTotal, 10);
+
+  const smallerSummary = buildPastComandaSummaryLines({ plates22Qty: 2, drinksTotal: 30 }); // 74
+  const largerItemized = [
+    { itemId: 'p1', orderId: 'o1', name: 'Prato de Bife', category: 'Comida', price: 27, qty: 4 }, // 108
+    { itemId: 's1', orderId: 'o1', name: 'Coxinha', category: 'Salgados', price: 12, qty: 1 } // 12 -> total 120
+  ];
+  const keptItemized = computeEffectiveTallyDayMetrics([...largerItemized, ...smallerSummary]);
+  assert.equal(keptItemized.effectiveSource, 'itemized');
+  assert.equal(keptItemized.total, 120);
+  assert.equal(keptItemized.summaryTotal, 74);
+  assert.equal(keptItemized.itemizedTotal, 120);
+  assert.equal(keptItemized.plates27Qty, 4);
+  assert.equal(keptItemized.salgadosTotal, 12);
+
+  const overridesItemized = computeEffectiveTallyDayMetrics([...largerItemized, ...summaryLines]);
+  assert.equal(overridesItemized.effectiveSource, 'summary');
+  assert.equal(overridesItemized.total, 227);
+  assert.equal(overridesItemized.itemizedTotal, 120);
+  assert.equal(overridesItemized.summaryTotal, 227);
 });
 
 test('sanitizeSheetCell escapes leading formula characters and preserves numbers', () => {
@@ -412,9 +457,9 @@ test('buildUnifiedSheetsLedgerRows emits consolidated daily Sales + grouped Expe
       { date: '2026-12-02', store: 'Porteira Velha', submitter: 'Ana (Employee)', entryType: 'Stone', amount: 400, notes: 'Terminal', timestamp: '2026-12-02T22:00Z' }
     ],
     tallyDays: [
-      { storeId: 'Porteira Velha', date: '2026-12-01', total: 850, plates27Qty: 12, plates22Qty: 8, comidaTotal: 500, drinksTotal: 260, docesTotal: 40, otherTotal: 50 },
-      { storeId: 'Porteira Velha', date: '2026-12-02', total: 540, plates27Qty: 10, plates22Qty: 5, comidaTotal: 380, drinksTotal: 120, docesTotal: 20, otherTotal: 20 },
-      { storeId: 'SL Utilidades', date: '2026-12-02', total: 100, plates27Qty: 0, plates22Qty: 0, comidaTotal: 0, drinksTotal: 0, docesTotal: 0, otherTotal: 100 }
+      { storeId: 'Porteira Velha', date: '2026-12-01', total: 850, plates27Qty: 12, plates22Qty: 8, comidaTotal: 450, salgadosTotal: 50, drinksTotal: 260, docesTotal: 40, otherTotal: 50 },
+      { storeId: 'Porteira Velha', date: '2026-12-02', total: 540, plates27Qty: 10, plates22Qty: 5, comidaTotal: 340, salgadosTotal: 40, drinksTotal: 120, docesTotal: 20, otherTotal: 20 },
+      { storeId: 'SL Utilidades', date: '2026-12-02', total: 100, plates27Qty: 0, plates22Qty: 0, comidaTotal: 0, salgadosTotal: 0, drinksTotal: 0, docesTotal: 0, otherTotal: 100 }
     ],
     expenses: [
       { groupId: 'rcpt-1', date: '2026-12-01', store: 'Porteira Velha', submitter: 'Boss (Admin)', category: 'Supplies', amount: 65, paymentMethod: 'Cash', description: 'Tomate', timestamp: '2026-12-01T15:00Z' },
@@ -424,14 +469,15 @@ test('buildUnifiedSheetsLedgerRows emits consolidated daily Sales + grouped Expe
     storeFilter: 'Porteira Velha'
   });
 
-  // Header (19 cols A:S) + 1 Sale (Dec 1) + 2 Grouped Expenses (Dec 1) + 1 Merged Sale+Tally (Dec 2) = 5 rows
+  // Header (20 cols A:T) + 1 Sale (Dec 1) + 2 Grouped Expenses (Dec 1) + 1 Merged Sale+Tally (Dec 2) = 5 rows
   assert.equal(rows.length, 5);
-  assert.equal(rows[0].length, 19);
+  assert.equal(rows[0].length, 20);
   assert.equal(rows[0][0], 'Date');
   assert.equal(rows[0][4], 'Signed Amount (R$)');
   assert.equal(rows[0][5], 'Machines / Digital (R$)');
   assert.equal(rows[0][6], 'Cash Net (R$)');
   assert.equal(rows[0][8], 'R$27 Plates (Qty)');
+  assert.equal(rows[0][11], 'Salgados (R$)');
 
   const dataRows = rows.slice(1);
   const netProfitSum = dataRows.reduce((s, r) => s + Number(r[4] || 0), 0);
@@ -445,20 +491,22 @@ test('buildUnifiedSheetsLedgerRows emits consolidated daily Sales + grouped Expe
   assert.equal(dataRows[0][6], 280);
   assert.equal(dataRows[0][7], 850);
   assert.equal(dataRows[0][8], 12);
-  assert.equal(dataRows[0][13], 100); // Remainder = 900 - 500 - 260 - 40
-  assert.equal(dataRows[0][14], 'Digital + Cash');
+  assert.equal(dataRows[0][10], 450);
+  assert.equal(dataRows[0][11], 50); // Salgados (R$)
+  assert.equal(dataRows[0][14], 100); // Remainder = 900 - 450 - 50 - 260 - 40
+  assert.equal(dataRows[0][15], 'Digital + Cash');
 
   // Day 1 grouped scanned receipt (65 + 35 = 100) collapses into 1 Expense row
   assert.equal(dataRows[1][2], 'Expense');
   assert.equal(dataRows[1][4], -100);
   assert.equal(dataRows[1][5], '');
-  assert.equal(dataRows[1][17], 'Tomate | Cebola');
+  assert.equal(dataRows[1][18], 'Tomate | Cebola');
 
   // Day 1 salary row preserves employee and sanitizes leading '=' formula
   assert.equal(dataRows[2][2], 'Expense');
   assert.equal(dataRows[2][4], -150);
-  assert.equal(dataRows[2][15], 'João');
-  assert.equal(dataRows[2][17], "'=Payroll");
+  assert.equal(dataRows[2][16], 'João');
+  assert.equal(dataRows[2][18], "'=Payroll");
 
   // Day 2 merges manual Sale (400) + Order Tally (540) into 1 single Sale row (no extra Tally Surplus row)
   assert.equal(dataRows[3][2], 'Sale');
@@ -466,7 +514,7 @@ test('buildUnifiedSheetsLedgerRows emits consolidated daily Sales + grouped Expe
   assert.equal(dataRows[3][5], 400);
   assert.equal(dataRows[3][6], 0);
   assert.equal(dataRows[3][7], 540);
-  assert.match(dataRows[3][17], /\+140\.00/);
+  assert.match(dataRows[3][18], /\+140\.00/);
 });
 
 test('negative custom Misc discounts subtract accurately across orders, tally summaries, and Sheets', () => {
@@ -497,7 +545,7 @@ test('negative custom Misc discounts subtract accurately across orders, tally su
   });
   // Food (27) + Remainder (-5) === Reported (22)
   assert.equal(rows[1][10], 27);
-  assert.equal(rows[1][13], -5);
+  assert.equal(rows[1][14], -5);
   assert.equal(rows[1][4], 22);
 });
 

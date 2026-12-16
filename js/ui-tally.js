@@ -38,6 +38,7 @@ import {
 import { closeCameraScanner, createWedgeScanner, openCameraScanner, playScanFeedback } from './scanner.js';
 import { renderBarcodeSvg } from './barcode-svg.js';
 import { bindOrderReceiptEvents, openOrderReceiptModal } from './order-receipt.js';
+import { openPastComandaModal } from './ui-sales.js';
 
 const OFFLINE_QUEUE_KEY = 'loja_tally_offline_queue';
 const OPEN_ORDERS_CACHE_KEY = 'loja_open_orders_cache';
@@ -531,6 +532,9 @@ export function bindTallyEvents(switchTab) {
     handleHistoryLineAction(e);
   });
   document.getElementById('btn-tally-edit-log')?.addEventListener('click', openEditLogModal);
+  document.getElementById('btn-tally-hist-past-summary')?.addEventListener('click', () => {
+    openPastComandaModal({ store: getSelectedStoreId(), date: getHistoryDate() });
+  });
   document.getElementById('tally-hist-search')?.addEventListener('input', (e) => {
     historySearchQuery = e.target.value || '';
     renderHistoryView();
@@ -1263,8 +1267,10 @@ function renderHistoryView() {
   // Role-gated Retroactive & Day Reassignment Controls
   const retroBox = document.getElementById('tally-retro-add-box');
   const editLogBtn = document.getElementById('btn-tally-edit-log');
+  const histPastSummaryBtn = document.getElementById('btn-tally-hist-past-summary');
   if (retroBox) retroBox.style.display = isManager ? 'block' : 'none';
   if (editLogBtn) editLogBtn.style.display = isManager ? 'inline-flex' : 'none';
+  if (histPastSummaryBtn) histPastSummaryBtn.style.display = isManager ? 'inline-flex' : 'none';
 
   const reassignBox = document.getElementById('tally-reassign-day-box');
   const reassignTargetEl = document.getElementById('tally-reassign-target-store');
@@ -1394,11 +1400,21 @@ function renderHistoryView() {
         : '';
       const whoLabel = stripRoleSuffix(rep.userName || '');
       const payLabel = rep.payment ? getPaymentMethodTranslation(rep.payment) : '';
-      const tableBadge = rep.tableNumber
-        ? `<span class="badge"><i class="fa-solid fa-chair"></i> ${escapeHtml(
-            (isPt() ? 'Mesa ' : 'Table ') + rep.tableNumber
+      const isSummaryGroup = group.lines.some((l) => l.isSummary === true);
+      const summaryRefOnly = isSummaryGroup && summary.effectiveSource === 'itemized';
+      const tableBadge = isSummaryGroup
+        ? `<span class="badge" style="color:${summaryRefOnly ? 'var(--warning)' : 'var(--primary)'};"><i class="fa-solid fa-clipboard-list"></i> ${escapeHtml(
+            summaryRefOnly
+              ? isPt()
+                ? 'Resumo do Dia · Apenas referência'
+                : 'Day Summary · Reference Only'
+              : rep.tableNumber || (isPt() ? 'Resumo do Dia' : 'Day Summary')
           )}</span>`
-        : '';
+        : rep.tableNumber
+          ? `<span class="badge"><i class="fa-solid fa-chair"></i> ${escapeHtml(
+              (isPt() ? 'Mesa ' : 'Table ') + rep.tableNumber
+            )}</span>`
+          : '';
 
       const receiptBtn =
         activeLines.length > 0

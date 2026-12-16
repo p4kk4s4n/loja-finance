@@ -446,25 +446,62 @@ export function getEffectiveDaySales(manualTotal, tallyTotal) {
   };
 }
 
+export function computeEffectiveTallyDayMetrics(lines = []) {
+  const active = (lines || []).filter((line) => line && line.voided !== true && (Number(line.qty) || 0) > 0);
+  const itemizedLines = active.filter((l) => l.isSummary !== true);
+  const summaryLines = active.filter((l) => l.isSummary === true);
+
+  const sumLines = (arr) => {
+    let total = 0;
+    let itemCount = 0;
+    let cardPixTotal = 0;
+    const orderSet = new Set();
+    for (const l of arr) {
+      const qty = Number(l.qty) || 0;
+      const price = Number(l.price) || 0;
+      const sub = round2(price * qty);
+      total += sub;
+      itemCount += qty;
+      if (l.payment === 'Card' || l.payment === 'PIX') cardPixTotal += sub;
+      orderSet.add(l.orderId || l.id || `${l.itemId || l.name}_${l.createdAt || ''}`);
+    }
+    return {
+      total: round2(total),
+      itemCount,
+      cardPixTotal: round2(cardPixTotal),
+      orderCount: arr.length > 0 ? orderSet.size : 0
+    };
+  };
+
+  const itemized = sumLines(itemizedLines);
+  const summary = sumLines(summaryLines);
+  const useSummary = summaryLines.length > 0 && (itemizedLines.length === 0 || summary.total > itemized.total);
+  const effectiveLines = useSummary ? summaryLines : itemizedLines;
+  const effSum = useSummary ? summary : itemized;
+  const bd = computeTallyBreakdown(effectiveLines);
+
+  return {
+    total: effSum.total,
+    itemCount: effSum.itemCount,
+    cardPixTotal: effSum.cardPixTotal,
+    orderCount: effSum.orderCount,
+    itemizedTotal: itemized.total,
+    summaryTotal: summary.total,
+    hasSummaryLines: summaryLines.length > 0,
+    effectiveSource: useSummary ? 'summary' : 'itemized',
+    effectiveLines,
+    ...bd
+  };
+}
+
 export function computeTallyLinesSummary(lines = []) {
-  let total = 0;
-  let itemCount = 0;
-  let cardPixTotal = 0;
+  const metrics = computeEffectiveTallyDayMetrics(lines);
   const byItemMap = new Map();
 
-  for (const line of lines || []) {
-    if (!line || line.voided === true) continue;
+  for (const line of metrics.effectiveLines) {
     const price = Number(line.price) || 0;
     const qty = Number(line.qty) || 0;
-    if (qty <= 0) continue;
     const subtotal = round2(price * qty);
-    total += subtotal;
-    itemCount += qty;
-
-    if (line.payment === 'Card' || line.payment === 'PIX') {
-      cardPixTotal += subtotal;
-    }
-
     const key = line.itemId || line.name || 'item';
     const existing = byItemMap.get(key);
     if (existing) {
@@ -484,9 +521,13 @@ export function computeTallyLinesSummary(lines = []) {
 
   const byItem = Array.from(byItemMap.values()).sort((a, b) => b.subtotal - a.subtotal);
   return {
-    total: round2(total),
-    itemCount,
-    cardPixTotal: round2(cardPixTotal),
+    total: metrics.total,
+    itemCount: metrics.itemCount,
+    cardPixTotal: metrics.cardPixTotal,
+    itemizedTotal: metrics.itemizedTotal,
+    summaryTotal: metrics.summaryTotal,
+    hasSummaryLines: metrics.hasSummaryLines,
+    effectiveSource: metrics.effectiveSource,
     byItem
   };
 }
@@ -756,10 +797,51 @@ export function buildWhatsAppLink(phone) {
   return `https://wa.me/${normalized}`;
 }
 
+const SALGADO_NAME_RE =
+  /\b(?:salgad\w*|pastel|pasteis|coxinha|esfih?a|esfirra|empada|enroladinho|quibe|kibe|risole|bolinho|pao\s+de\s+queijo|cigarrete|joelho|folhado)\b/i;
+
+export function buildPastComandaSummaryLines({
+  plates22Qty = 0,
+  plates27Qty = 0,
+  drinksTotal = 0,
+  salgadosTotal = 0,
+  docesTotal = 0,
+  otherTotal = 0
+} = {}) {
+  const lines = [];
+  const p27 = Math.max(0, Math.round(Number(plates27Qty) || 0));
+  const p22 = Math.max(0, Math.round(Number(plates22Qty) || 0));
+  const salgados = round2(Math.max(0, Number(salgadosTotal) || 0));
+  const drinks = round2(Math.max(0, Number(drinksTotal) || 0));
+  const doces = round2(Math.max(0, Number(docesTotal) || 0));
+  const other = round2(Math.max(0, Number(otherTotal) || 0));
+
+  if (p27 > 0) {
+    lines.push({ itemId: 'summary_plates27', name: 'Pratos R$27 (Resumo)', category: 'Comida', price: 27, qty: p27, isSummary: true });
+  }
+  if (p22 > 0) {
+    lines.push({ itemId: 'summary_plates22', name: 'Pratos R$22 (Resumo)', category: 'Comida', price: 22, qty: p22, isSummary: true });
+  }
+  if (salgados > 0) {
+    lines.push({ itemId: 'summary_salgados', name: 'Salgados (Resumo)', category: 'Salgados', price: salgados, qty: 1, isSummary: true });
+  }
+  if (drinks > 0) {
+    lines.push({ itemId: 'summary_drinks', name: 'Bebidas / Cervejas / Pingas (Resumo)', category: 'Bebidas', price: drinks, qty: 1, isSummary: true });
+  }
+  if (doces > 0) {
+    lines.push({ itemId: 'summary_doces', name: 'Doces (Resumo)', category: 'Doces', price: doces, qty: 1, isSummary: true });
+  }
+  if (other > 0) {
+    lines.push({ itemId: 'summary_other', name: 'Outros (Resumo)', category: 'Outros', price: other, qty: 1, isSummary: true });
+  }
+  return lines;
+}
+
 export function computeTallyBreakdown(lines = []) {
   let plates27Qty = 0;
   let plates22Qty = 0;
   let comidaTotal = 0;
+  let salgadosTotal = 0;
   let drinksTotal = 0;
   let docesTotal = 0;
   let otherTotal = 0;
@@ -771,12 +853,22 @@ export function computeTallyBreakdown(lines = []) {
     const price = round2(Number(line.price) || 0);
     const sub = round2(price * qty);
     const catKey = normalizeCategoryKey(line.category);
-    const isPlateName = /\bprato\b/i.test(String(line.name || ''));
+    const foldedName = normalizeCategoryKey(line.name);
+    const isPlateName = /\bprato\b/i.test(foldedName);
+    const isSalgado =
+      catKey === 'salgados' ||
+      catKey === 'salgado' ||
+      line.itemId === 'summary_salgados' ||
+      (catKey === 'comida' && SALGADO_NAME_RE.test(foldedName));
 
-    if (catKey === 'comida' || (!catKey && isPlateName)) {
+    if (isSalgado) {
+      salgadosTotal += sub;
+    } else if (catKey === 'comida' || (!catKey && isPlateName)) {
       comidaTotal += sub;
-      if (price === 27) plates27Qty += qty;
-      else if (price === 22) plates22Qty += qty;
+      if (!line.isNonPlateFood) {
+        if (price === 27) plates27Qty += qty;
+        else if (price === 22) plates22Qty += qty;
+      }
     } else if (['bebidas', 'cervejas', 'pinga', 'pingas'].includes(catKey)) {
       drinksTotal += sub;
     } else if (catKey === 'doces') {
@@ -790,6 +882,7 @@ export function computeTallyBreakdown(lines = []) {
     plates27Qty: Math.round(plates27Qty),
     plates22Qty: Math.round(plates22Qty),
     comidaTotal: round2(comidaTotal),
+    salgadosTotal: round2(salgadosTotal),
     drinksTotal: round2(drinksTotal),
     docesTotal: round2(docesTotal),
     otherTotal: round2(otherTotal)
@@ -824,6 +917,7 @@ export function buildUnifiedSheetsLedgerRows({
     'R$27 Plates (Qty)',
     'R$22 Plates (Qty)',
     'Food (R$)',
+    'Salgados (R$)',
     'Drinks / Beer / Spirits (R$)',
     'Sweets (R$)',
     'Remainder (R$)',
@@ -856,6 +950,7 @@ export function buildUnifiedSheetsLedgerRows({
         plates27Qty: 0,
         plates22Qty: 0,
         comidaTotal: 0,
+        salgadosTotal: 0,
         drinksTotal: 0,
         docesTotal: 0,
         otherTotal: 0
@@ -897,22 +992,24 @@ export function buildUnifiedSheetsLedgerRows({
     b.plates27Qty += Math.round(Number(td.plates27Qty) || 0);
     b.plates22Qty += Math.round(Number(td.plates22Qty) || 0);
     b.comidaTotal = round2(b.comidaTotal + (Number(td.comidaTotal) || 0));
+    b.salgadosTotal = round2(b.salgadosTotal + (Number(td.salgadosTotal) || 0));
     b.drinksTotal = round2(b.drinksTotal + (Number(td.drinksTotal) || 0));
     b.docesTotal = round2(b.docesTotal + (Number(td.docesTotal) || 0));
     b.otherTotal = round2(b.otherTotal + (Number(td.otherTotal) || 0));
   }
 
   const entries = [];
-  const blankSaleCols = ['', '', '', '', '', '', '', '', ''];
+  const blankSaleCols = ['', '', '', '', '', '', '', '', '', ''];
 
   for (const b of dayMap.values()) {
     if (!b.hasSubs && b.tallyTotal <= 0) continue;
     const eff = getEffectiveDaySales(b.manualNet, b.tallyTotal);
     const surplus = eff.tally > 0 ? round2(Math.max(0, eff.tally - eff.manual)) : 0;
     const comida = round2(b.comidaTotal);
+    const salgados = round2(b.salgadosTotal);
     const drinks = round2(b.drinksTotal);
     const doces = round2(b.docesTotal);
-    const remainder = round2(eff.reported - comida - drinks - doces);
+    const remainder = round2(eff.reported - comida - salgados - drinks - doces);
 
     const categoryStream = b.streamsSet.size > 0 ? Array.from(b.streamsSet).join(', ') : 'Order Tally';
     const hasDigital = Math.abs(b.machinesDigital) > 0;
@@ -951,6 +1048,7 @@ export function buildUnifiedSheetsLedgerRows({
         b.plates27Qty,
         b.plates22Qty,
         comida,
+        salgados,
         drinks,
         doces,
         remainder,

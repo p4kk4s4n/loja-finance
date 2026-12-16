@@ -1,4 +1,4 @@
-const APP_VERSION = '2.4.7';
+const APP_VERSION = '2.4.8';
 const CACHE_NAME = `loja-finance-v${APP_VERSION}`;
 const OCR_CACHE_NAME = 'loja-finance-ocr-v1';
 

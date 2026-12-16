@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import { initializeApp, cert } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
 import { google } from 'googleapis';
-import { doesMemberMatchPayday, computeTallyBreakdown, buildUnifiedSheetsLedgerRows } from '../js/utils.js';
+import { doesMemberMatchPayday, computeEffectiveTallyDayMetrics, buildUnifiedSheetsLedgerRows } from '../js/utils.js';
 import { syncRowsViaWebhook } from '../js/sheets-webhook.js';
 
 function loadJsonEnv(envName) {
@@ -102,14 +102,32 @@ async function syncToGoogleSheets(db) {
   const expenses = expSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
   const tallyDays = tallySnap.docs.map((d) => ({ id: d.id, ...d.data() }));
 
-  // Backfill any historical tallyDays missing category/plate breakdown
+  // Backfill any historical tallyDays missing category/plate/salgados breakdown (v2)
   for (const td of tallyDays) {
-    if (Number(td.total) > 0 && !td.breakdownVersion) {
+    if ((Number(td.total) > 0 || td.hasSummaryLines) && Number(td.breakdownVersion || 0) < 2) {
       const linesSnap = await db.collection('tallyDays').doc(td.id).collection('lines').get();
       const lines = linesSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
-      const bd = computeTallyBreakdown(lines);
-      Object.assign(td, bd, { breakdownVersion: 1 });
-      await db.collection('tallyDays').doc(td.id).set({ ...bd, breakdownVersion: 1 }, { merge: true });
+      const m = computeEffectiveTallyDayMetrics(lines);
+      const patch = {
+        total: m.total,
+        itemCount: m.itemCount,
+        orderCount: m.orderCount,
+        cardPixTotal: m.cardPixTotal,
+        plates27Qty: m.plates27Qty,
+        plates22Qty: m.plates22Qty,
+        comidaTotal: m.comidaTotal,
+        salgadosTotal: m.salgadosTotal,
+        drinksTotal: m.drinksTotal,
+        docesTotal: m.docesTotal,
+        otherTotal: m.otherTotal,
+        itemizedTotal: m.itemizedTotal,
+        summaryTotal: m.summaryTotal,
+        hasSummaryLines: m.hasSummaryLines,
+        effectiveSource: m.effectiveSource,
+        breakdownVersion: 2
+      };
+      Object.assign(td, patch);
+      await db.collection('tallyDays').doc(td.id).set(patch, { merge: true });
     }
   }
 
@@ -144,7 +162,7 @@ async function syncToGoogleSheets(db) {
       }
 
       const safeTab = `'${tabName.replace(/'/g, "''")}'`;
-      const range = `${safeTab}!A:S`;
+      const range = `${safeTab}!A:T`;
       await sheets.spreadsheets.values.clear({ spreadsheetId, range });
       await sheets.spreadsheets.values.update({
         spreadsheetId,

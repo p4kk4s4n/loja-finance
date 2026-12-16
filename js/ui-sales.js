@@ -9,6 +9,7 @@ import {
   getTodayISO,
   hideLoadingScreen,
   makeTallyDayId,
+  normalizeUserRole,
   parseFlexibleNumber,
   round2,
   showLoadingScreen,
@@ -16,7 +17,7 @@ import {
 } from './utils.js';
 import { t } from './i18n.js';
 import { analyzeMachineReceiptWithAI, analyzeZReportWithAI, canAutoScanReceipts } from './ai-ocr.js';
-import { saveSubmissionToDb } from './db.js';
+import { addPastComandaSummaryToDb, saveSubmissionToDb } from './db.js';
 import { getUploadSourcePref } from './ui-settings.js';
 
 export function bindSalesEvents(onSavedSwitchToDashboard) {
@@ -138,6 +139,185 @@ export function bindSalesEvents(onSavedSwitchToDashboard) {
   scanBtn?.addEventListener('click', scanDailyReceiptAI);
 
   form?.addEventListener('submit', (e) => handleFormSubmit(e, onSavedSwitchToDashboard));
+
+  document.getElementById('btn-open-past-comanda')?.addEventListener('click', () => {
+    openPastComandaModal({
+      store: storeSelect?.value || '',
+      date: document.getElementById('entry-date')?.value || getTodayISO()
+    });
+  });
+
+  const pastModal = document.getElementById('past-comanda-modal');
+  document.getElementById('btn-close-past-comanda')?.addEventListener('click', () => pastModal?.close());
+  document.getElementById('btn-cancel-past-comanda')?.addEventListener('click', () => pastModal?.close());
+  pastModal?.addEventListener('click', (e) => {
+    if (e.target === pastModal) pastModal.close();
+  });
+  ['past-comanda-store', 'past-comanda-date'].forEach((id) => {
+    document.getElementById(id)?.addEventListener('change', updatePastComandaWarningAndTotal);
+  });
+  ['past-comanda-p22', 'past-comanda-p27', 'past-comanda-salgados', 'past-comanda-drinks', 'past-comanda-doces', 'past-comanda-other'].forEach((id) => {
+    document.getElementById(id)?.addEventListener('input', updatePastComandaWarningAndTotal);
+  });
+  document.getElementById('past-comanda-form')?.addEventListener('submit', handlePastComandaSubmit);
+  syncPastComandaButtonVisibility();
+}
+
+export function syncPastComandaButtonVisibility() {
+  const btn = document.getElementById('btn-open-past-comanda');
+  if (!btn) return;
+  const roleKind = normalizeUserRole(state.currentUser?.role);
+  btn.style.display = roleKind === 'admin' || roleKind === 'partner' ? 'inline-flex' : 'none';
+}
+
+function getPastComandaFormValues() {
+  const p22 = Math.max(0, Math.round(Number(document.getElementById('past-comanda-p22')?.value) || 0));
+  const p27 = Math.max(0, Math.round(Number(document.getElementById('past-comanda-p27')?.value) || 0));
+  const salgados = round2(Math.max(0, parseFlexibleNumber(document.getElementById('past-comanda-salgados')?.value) || 0));
+  const drinks = round2(Math.max(0, parseFlexibleNumber(document.getElementById('past-comanda-drinks')?.value) || 0));
+  const doces = round2(Math.max(0, parseFlexibleNumber(document.getElementById('past-comanda-doces')?.value) || 0));
+  const other = round2(Math.max(0, parseFlexibleNumber(document.getElementById('past-comanda-other')?.value) || 0));
+  const total = round2(p22 * 22 + p27 * 27 + salgados + drinks + doces + other);
+  return { p22, p27, salgados, drinks, doces, other, total };
+}
+
+function updatePastComandaWarningAndTotal() {
+  const vals = getPastComandaFormValues();
+  const totalEl = document.getElementById('past-comanda-live-total');
+  if (totalEl) totalEl.textContent = formatCurrency(vals.total);
+
+  const warnEl = document.getElementById('past-comanda-existing-warn');
+  const store = (document.getElementById('past-comanda-store')?.value || '').trim();
+  const date = (document.getElementById('past-comanda-date')?.value || '').trim();
+  if (!warnEl || !store || !date) {
+    warnEl?.classList.add('hidden');
+    return;
+  }
+
+  const dayId = makeTallyDayId(store, date);
+  const existingDay = (state.tallyDays || []).find(
+    (d) => d.id === dayId || ((d.storeId || d.store || '').trim() === store && d.date === date)
+  );
+  const itemizedExisting = existingDay
+    ? Number(existingDay.itemizedTotal ?? (existingDay.effectiveSource === 'summary' ? 0 : existingDay.total)) || 0
+    : 0;
+  const pt = state.currentLanguage === 'pt';
+
+  if (itemizedExisting > 0) {
+    warnEl.classList.remove('hidden');
+    warnEl.innerHTML = `<i class="fa-solid fa-triangle-exclamation"></i> ${escapeHtml(
+      pt
+        ? `Atenção: já existem ${formatCurrency(itemizedExisting)} lançados na Comanda itemizada deste dia. Este resumo só substituirá o total no Painel e Google Sheets se for maior que ${formatCurrency(itemizedExisting)}; caso contrário será salvo apenas como histórico de referência.`
+        : `Heads up: ${formatCurrency(itemizedExisting)} is already recorded in itemized Comanda for this date. This summary will only replace Painel/Sheets totals if it exceeds ${formatCurrency(itemizedExisting)}; otherwise it is kept in History for visibility only.`
+    )}`;
+  } else {
+    warnEl.classList.add('hidden');
+    warnEl.textContent = '';
+  }
+}
+
+export function openPastComandaModal({ store = '', date = '' } = {}) {
+  const roleKind = normalizeUserRole(state.currentUser?.role);
+  if (roleKind !== 'admin' && roleKind !== 'partner') {
+    showToast('Partner or Admin access required.', true);
+    return;
+  }
+  const modal = document.getElementById('past-comanda-modal');
+  const storeEl = document.getElementById('past-comanda-store');
+  const dateEl = document.getElementById('past-comanda-date');
+  const pt = state.currentLanguage === 'pt';
+
+  if (storeEl && store && Array.from(storeEl.options).some((o) => o.value === store)) {
+    storeEl.value = store;
+  } else if (storeEl && storeEl.options.length > 0 && !storeEl.value) {
+    storeEl.selectedIndex = 0;
+  }
+  if (dateEl) dateEl.value = date || document.getElementById('entry-date')?.value || getTodayISO();
+
+  ['past-comanda-p22', 'past-comanda-p27'].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) el.value = '0';
+  });
+  ['past-comanda-salgados', 'past-comanda-drinks', 'past-comanda-doces', 'past-comanda-other', 'past-comanda-notes'].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) el.value = '';
+  });
+
+  const setText = (id, text) => {
+    const el = document.getElementById(id);
+    if (el) el.textContent = text;
+  };
+  setText('lbl-past-p22', pt ? 'Pratos R$22 (Qtd)' : 'R$22 Plates (Qty)');
+  setText('lbl-past-p27', pt ? 'Pratos R$27 (Qtd)' : 'R$27 Plates (Qty)');
+  setText('lbl-past-salgados', 'Salgados (R$)');
+  setText('lbl-past-drinks', pt ? 'Bebidas / Cervejas / Pingas (R$)' : 'Drinks / Beer / Spirits (R$)');
+  setText('lbl-past-doces', pt ? 'Doces (R$)' : 'Sweets (R$)');
+  setText('lbl-past-other', pt ? 'Outros (R$)' : 'Other (R$)');
+  setText('lbl-past-notes', pt ? 'Observações (Opcional)' : 'Notes (Optional)');
+  setText('lbl-past-total', pt ? 'Total do Resumo:' : 'Summary Total:');
+
+  updatePastComandaWarningAndTotal();
+  if (modal && !modal.open) modal.showModal();
+}
+
+async function handlePastComandaSubmit(e) {
+  e.preventDefault();
+  const pt = state.currentLanguage === 'pt';
+  const storeId = (document.getElementById('past-comanda-store')?.value || '').trim();
+  const date = (document.getElementById('past-comanda-date')?.value || '').trim();
+  const notes = (document.getElementById('past-comanda-notes')?.value || '').trim();
+  const vals = getPastComandaFormValues();
+
+  if (!storeId || !date) {
+    showToast(pt ? 'Selecione a loja e a data.' : 'Please select a store and date.', true);
+    return;
+  }
+  if (vals.total <= 0) {
+    showToast(pt ? 'Informe ao menos um prato ou valor maior que zero.' : 'Enter at least one plate count or amount above zero.', true);
+    return;
+  }
+
+  showLoadingScreen(pt ? 'Salvando resumo da Comanda...' : 'Saving Comanda day summary...');
+  try {
+    const res = await addPastComandaSummaryToDb({
+      storeId,
+      date,
+      plates22Qty: vals.p22,
+      plates27Qty: vals.p27,
+      salgadosTotal: vals.salgados,
+      drinksTotal: vals.drinks,
+      docesTotal: vals.doces,
+      otherTotal: vals.other,
+      notes,
+      userId: state.currentUser?.id || '',
+      userName: state.currentUser?.name || ''
+    });
+
+    document.getElementById('past-comanda-modal')?.close();
+    const dayId = makeTallyDayId(storeId, date);
+    if (res?.metrics) {
+      const idx = (state.tallyDays || []).findIndex((d) => d.id === dayId);
+      const updatedDoc = { id: dayId, storeId, date, ...res.metrics, breakdownVersion: 2 };
+      if (idx >= 0) state.tallyDays[idx] = { ...state.tallyDays[idx], ...updatedDoc };
+      else state.tallyDays.push(updatedDoc);
+    }
+    updateSalesTallyHint();
+
+    const refOnly = res?.metrics?.effectiveSource === 'itemized';
+    showToast(
+      refOnly
+        ? pt
+          ? `Resumo salvo no Histórico apenas como referência (${formatCurrency(vals.total)} <= itemizado ${formatCurrency(res.metrics.itemizedTotal)}).`
+          : `Saved in History as reference only (${formatCurrency(vals.total)} <= itemized ${formatCurrency(res.metrics.itemizedTotal)}).`
+        : pt
+          ? `Resumo da Comanda salvo para ${date}: ${formatCurrency(vals.total)}!`
+          : `Comanda summary saved for ${date}: ${formatCurrency(vals.total)}!`
+    );
+  } catch (err) {
+    showToast('Error saving past summary: ' + err.message, true);
+  } finally {
+    hideLoadingScreen();
+  }
 }
 
 export function renderDynamicStreams(storeName) {

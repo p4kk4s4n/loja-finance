@@ -338,6 +338,7 @@ function renderCategoryAndPlatesHistograms(dailyBreakdown = [], filteredTallyDay
       dayMap.set(dt, {
         reported: 0,
         comida: 0,
+        salgados: 0,
         drinks: 0,
         doces: 0,
         plates27: 0,
@@ -356,6 +357,7 @@ function renderCategoryAndPlatesHistograms(dailyBreakdown = [], filteredTallyDay
     if (!td || !td.date) continue;
     const d = getDay(td.date);
     d.comida = round2(d.comida + (Number(td.comidaTotal) || 0));
+    d.salgados = round2(d.salgados + (Number(td.salgadosTotal) || 0));
     d.drinks = round2(d.drinks + (Number(td.drinksTotal) || 0));
     d.doces = round2(d.doces + (Number(td.docesTotal) || 0));
     d.plates27 += Math.round(Number(td.plates27Qty) || 0);
@@ -364,6 +366,7 @@ function renderCategoryAndPlatesHistograms(dailyBreakdown = [], filteredTallyDay
 
   const labels = Array.from(dayMap.keys()).filter(Boolean).sort();
   const comidaData = [];
+  const salgadosData = [];
   const drinksData = [];
   const docesData = [];
   const remainderData = [];
@@ -371,6 +374,7 @@ function renderCategoryAndPlatesHistograms(dailyBreakdown = [], filteredTallyDay
   const p22Data = [];
 
   let sumComida = 0;
+  let sumSalgados = 0;
   let sumDrinks = 0;
   let sumDoces = 0;
   let sumRemainder = 0;
@@ -379,8 +383,9 @@ function renderCategoryAndPlatesHistograms(dailyBreakdown = [], filteredTallyDay
 
   for (const dt of labels) {
     const d = dayMap.get(dt);
-    const rem = round2(d.reported - d.comida - d.drinks - d.doces);
+    const rem = round2(d.reported - d.comida - d.salgados - d.drinks - d.doces);
     comidaData.push(d.comida);
+    salgadosData.push(d.salgados);
     drinksData.push(d.drinks);
     docesData.push(d.doces);
     remainderData.push(rem);
@@ -388,6 +393,7 @@ function renderCategoryAndPlatesHistograms(dailyBreakdown = [], filteredTallyDay
     p22Data.push(d.plates22);
 
     sumComida = round2(sumComida + d.comida);
+    sumSalgados = round2(sumSalgados + d.salgados);
     sumDrinks = round2(sumDrinks + d.drinks);
     sumDoces = round2(sumDoces + d.doces);
     sumRemainder = round2(sumRemainder + rem);
@@ -398,6 +404,7 @@ function renderCategoryAndPlatesHistograms(dailyBreakdown = [], filteredTallyDay
   if (pillsEl) {
     pillsEl.innerHTML = [
       `<span class="badge">${escapeHtml(pt ? 'Comida' : 'Food')}: <strong>${formatCurrency(sumComida)}</strong></span>`,
+      `<span class="badge">${escapeHtml('Salgados')}: <strong>${formatCurrency(sumSalgados)}</strong></span>`,
       `<span class="badge">${escapeHtml(pt ? 'Bebidas/Cerv./Pinga' : 'Drinks/Beer/Spirits')}: <strong>${formatCurrency(sumDrinks)}</strong></span>`,
       `<span class="badge">${escapeHtml(pt ? 'Doces' : 'Sweets')}: <strong>${formatCurrency(sumDoces)}</strong></span>`,
       `<span class="badge">${escapeHtml(pt ? 'Restante' : 'Remainder')}: <strong>${formatCurrency(sumRemainder)}</strong></span>`,
@@ -416,6 +423,7 @@ function renderCategoryAndPlatesHistograms(dailyBreakdown = [], filteredTallyDay
         labels,
         datasets: [
           { label: pt ? 'Comida (R$)' : 'Food (R$)', data: comidaData, backgroundColor: '#d97706', stack: 'rev' },
+          { label: 'Salgados (R$)', data: salgadosData, backgroundColor: '#0d9488', stack: 'rev' },
           { label: pt ? 'Bebidas / Cervejas / Pingas (R$)' : 'Drinks / Beer / Spirits (R$)', data: drinksData, backgroundColor: '#0284c7', stack: 'rev' },
           { label: pt ? 'Doces (R$)' : 'Sweets (R$)', data: docesData, backgroundColor: '#db2777', stack: 'rev' },
           { label: pt ? 'Restante (R$)' : 'Remainder (R$)', data: remainderData, backgroundColor: '#64748b', stack: 'rev' }

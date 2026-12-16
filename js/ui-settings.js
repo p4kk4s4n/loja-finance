@@ -73,7 +73,7 @@ import { APPS_SCRIPT_WEBHOOK_SNIPPET, testAppsScriptWebhook } from './sheets-web
 import { openCameraScanner } from './scanner.js';
 import { DEFAULT_GEMINI_MODEL, testGeminiConnection } from './ai-ocr.js';
 import { isOfflineOcrCached, preloadOfflineOcrAssets } from './offline-ocr.js';
-import { renderDynamicStreams } from './ui-sales.js';
+import { renderDynamicStreams, syncPastComandaButtonVisibility } from './ui-sales.js';
 import { populateMasterCategoryDropdown } from './ui-expenses.js';
 
 let rosterHasLocalEdits = false;
@@ -346,11 +346,13 @@ export function populateStoreDropdowns() {
     .join('');
 
   const storeSelect = document.getElementById('store-select');
+  const pastComandaStore = document.getElementById('past-comanda-store');
   const expStore = document.getElementById('expense-store');
   const dashFilter = document.getElementById('dashboard-store-filter');
   const newMemberStore = document.getElementById('new-member-store');
 
   if (storeSelect) storeSelect.innerHTML = optionsHTML;
+  if (pastComandaStore) pastComandaStore.innerHTML = optionsHTML;
   if (expStore) expStore.innerHTML = optionsHTML;
   if (dashFilter) dashFilter.innerHTML = `<option value="All Stores">${escapeHtml(t('opt_all_stores', 'All Stores'))}</option>${optionsHTML}`;
   if (newMemberStore) newMemberStore.innerHTML = `<option value="All Stores">${escapeHtml(t('opt_all_stores', 'All Stores'))}</option>${optionsHTML}`;
@@ -367,9 +369,11 @@ export function populateStoreDropdowns() {
 
   if (lockedStore) {
     if (storeSelect) storeSelect.value = lockedStore;
+    if (pastComandaStore) pastComandaStore.value = lockedStore;
     if (expStore) expStore.value = lockedStore;
     if (dashFilter) dashFilter.value = lockedStore;
   }
+  syncPastComandaButtonVisibility();
 
   const mobileFilters = document.getElementById('mobile-store-filters');
   if (mobileFilters) {
