@@ -252,6 +252,7 @@ export function groupExpenseDocs(docs) {
     const amt = parseFlexibleNumber(row.amount) || 0;
     const category = (row.category || '').toString().trim();
     const desc = (row.description || '').toString().trim();
+    const empName = (row.employeeName || '').toString().trim();
 
     if (!grouped[groupKey]) {
       grouped[groupKey] = {
@@ -263,6 +264,7 @@ export function groupExpenseDocs(docs) {
         category,
         amount: amt,
         paymentMethod: row.paymentMethod || '',
+        employeeName: empName,
         description: desc,
         receiptId: row.receiptId || '',
         legacyLink: row.legacyLink || '',
@@ -273,6 +275,10 @@ export function groupExpenseDocs(docs) {
       const existingCats = grouped[groupKey].category.split(',').map((s) => s.trim()).filter(Boolean);
       if (category && !existingCats.includes(category)) {
         grouped[groupKey].category = existingCats.concat(category).join(', ');
+      }
+      const existingEmps = grouped[groupKey].employeeName.split(',').map((s) => s.trim()).filter(Boolean);
+      if (empName && !existingEmps.includes(empName)) {
+        grouped[groupKey].employeeName = existingEmps.concat(empName).join(', ');
       }
       if (desc && !grouped[groupKey].description.includes(desc)) {
         grouped[groupKey].description += (grouped[groupKey].description ? ' | ' : '') + desc;
@@ -812,6 +818,8 @@ export function buildUnifiedSheetsLedgerRows({
     'Type',
     'Category / Stream',
     'Signed Amount (R$)',
+    'Machines / Digital (R$)',
+    'Cash Net (R$)',
     'Order Tally Total (R$)',
     'R$27 Plates (Qty)',
     'R$22 Plates (Qty)',
@@ -836,8 +844,14 @@ export function buildUnifiedSheetsLedgerRows({
       b = {
         store: st,
         date: dt,
-        subs: [],
+        hasSubs: false,
+        machinesDigital: 0,
+        cashNet: 0,
         manualNet: 0,
+        streamsSet: new Set(),
+        submittersSet: new Set(),
+        notesList: [],
+        latestTs: '',
         tallyTotal: 0,
         plates27Qty: 0,
         plates22Qty: 0,
@@ -854,8 +868,24 @@ export function buildUnifiedSheetsLedgerRows({
   for (const r of submissions || []) {
     if (!r || !r.date || !matchesStore(r.store)) continue;
     const b = getDayBucket(r.store, r.date);
-    b.subs.push(r);
-    b.manualNet = round2(b.manualNet + getSignedSubmissionAmount(r.entryType, parseFlexibleNumber(r.amount) || 0));
+    b.hasSubs = true;
+    const rawAmt = parseFlexibleNumber(r.amount) || 0;
+    const signed = getSignedSubmissionAmount(r.entryType, rawAmt);
+    const et = (r.entryType || '').toString().trim();
+    if (/^cash\s*(in|out)?$/i.test(et)) {
+      b.cashNet = round2(b.cashNet + signed);
+    } else {
+      b.machinesDigital = round2(b.machinesDigital + signed);
+    }
+    b.manualNet = round2(b.manualNet + signed);
+
+    if (et) b.streamsSet.add(et);
+    const subName = stripRoleSuffix(r.submitter || '');
+    if (subName) b.submittersSet.add(subName);
+    const note = (r.notes || '').toString().trim();
+    if (note && !b.notesList.includes(note)) b.notesList.push(note);
+    const ts = toIsoTimestamp(r.timestamp);
+    if (ts && (!b.latestTs || ts > b.latestTs)) b.latestTs = ts;
   }
 
   for (const td of tallyDays || []) {
@@ -873,94 +903,88 @@ export function buildUnifiedSheetsLedgerRows({
   }
 
   const entries = [];
-  const blankDaily = ['', '', '', '', '', '', ''];
+  const blankSaleCols = ['', '', '', '', '', '', '', '', ''];
 
   for (const b of dayMap.values()) {
+    if (!b.hasSubs && b.tallyTotal <= 0) continue;
     const eff = getEffectiveDaySales(b.manualNet, b.tallyTotal);
     const surplus = eff.tally > 0 ? round2(Math.max(0, eff.tally - eff.manual)) : 0;
     const comida = round2(b.comidaTotal);
     const drinks = round2(b.drinksTotal);
     const doces = round2(b.docesTotal);
     const remainder = round2(eff.reported - comida - drinks - doces);
-    const dailyCols = [
-      eff.tally,
-      b.plates27Qty,
-      b.plates22Qty,
-      comida,
-      drinks,
-      doces,
-      remainder
-    ];
 
-    let attachedDaily = false;
-    for (const r of b.subs) {
-      const signed = getSignedSubmissionAmount(r.entryType, parseFlexibleNumber(r.amount) || 0);
-      const cols = !attachedDaily ? dailyCols : blankDaily;
-      attachedDaily = true;
-      entries.push({
-        date: b.date,
-        store: b.store,
-        rank: 0,
-        row: [
-          sanitizeSheetCell(b.date),
-          sanitizeSheetCell(b.store),
-          'Sale',
-          sanitizeSheetCell(r.entryType || ''),
-          signed,
-          ...cols,
-          sanitizeSheetCell(r.entryType || ''),
-          '',
-          sanitizeSheetCell(stripRoleSuffix(r.submitter || '')),
-          sanitizeSheetCell(r.notes || ''),
-          sanitizeSheetCell(r.timestamp || '')
-        ]
-      });
-    }
+    const categoryStream = b.streamsSet.size > 0 ? Array.from(b.streamsSet).join(', ') : 'Order Tally';
+    const hasDigital = Math.abs(b.machinesDigital) > 0;
+    const hasCash = Math.abs(b.cashNet) > 0;
+    const paymentMethod = hasDigital && hasCash
+      ? 'Digital + Cash'
+      : hasDigital
+        ? 'Digital'
+        : hasCash
+          ? 'Cash'
+          : eff.tally > 0
+            ? 'Order Tally'
+            : '';
 
+    const submitterStr = b.submittersSet.size > 0 ? Array.from(b.submittersSet).join(', ') : 'System';
+    const noteParts = [...b.notesList];
     if (surplus > 0) {
-      const cols = !attachedDaily ? dailyCols : blankDaily;
-      attachedDaily = true;
-      entries.push({
-        date: b.date,
-        store: b.store,
-        rank: 1,
-        row: [
-          sanitizeSheetCell(b.date),
-          sanitizeSheetCell(b.store),
-          'Tally Surplus',
-          'Tally (> Manual Close)',
-          surplus,
-          ...cols,
-          'Order Tally',
-          '',
-          'System',
-          'Surplus Order Tally > Manual Close',
-          sanitizeSheetCell(`${b.date}T23:59:59Z`)
-        ]
-      });
+      noteParts.push(b.hasSubs ? `Tally > Manual Close (+${surplus.toFixed(2)})` : 'Order Tally Only');
     }
+    const tsStr = b.latestTs || `${b.date}T23:59:59Z`;
+
+    entries.push({
+      date: b.date,
+      store: b.store,
+      rank: 0,
+      ts: tsStr,
+      row: [
+        sanitizeSheetCell(b.date),
+        sanitizeSheetCell(b.store),
+        'Sale',
+        sanitizeSheetCell(categoryStream),
+        eff.reported,
+        round2(b.machinesDigital),
+        round2(b.cashNet),
+        eff.tally,
+        b.plates27Qty,
+        b.plates22Qty,
+        comida,
+        drinks,
+        doces,
+        remainder,
+        sanitizeSheetCell(paymentMethod),
+        '',
+        sanitizeSheetCell(submitterStr),
+        sanitizeSheetCell(noteParts.join(' | ')),
+        sanitizeSheetCell(tsStr)
+      ]
+    });
   }
 
-  for (const e of expenses || []) {
-    if (!e || !e.date || !matchesStore(e.store)) continue;
-    const st = (e.store || 'Store 1').toString().trim();
-    const amt = round2(Math.abs(parseFlexibleNumber(e.amount) || 0));
+  const scopedExpenses = (expenses || []).filter((e) => e && e.date && matchesStore(e.store));
+  const groupedExpenses = groupExpenseDocs(scopedExpenses);
+
+  for (const g of groupedExpenses) {
+    const amt = round2(Math.abs(parseFlexibleNumber(g.amount) || 0));
     entries.push({
-      date: e.date,
-      store: st,
-      rank: 2,
+      date: g.date,
+      store: g.store,
+      rank: 1,
+      ts: g.timestamp || '',
       row: [
-        sanitizeSheetCell(e.date),
-        sanitizeSheetCell(st),
+        sanitizeSheetCell(g.date),
+        sanitizeSheetCell(g.store),
         'Expense',
-        sanitizeSheetCell(e.category || ''),
+        sanitizeSheetCell(g.category || ''),
         -amt,
-        ...blankDaily,
-        sanitizeSheetCell(e.paymentMethod || ''),
-        sanitizeSheetCell(e.employeeName || ''),
-        sanitizeSheetCell(stripRoleSuffix(e.submitter || '')),
-        sanitizeSheetCell(e.description || ''),
-        sanitizeSheetCell(e.timestamp || '')
+        ...blankSaleCols,
+        sanitizeSheetCell(g.paymentMethod || ''),
+        sanitizeSheetCell(g.employeeName || ''),
+        sanitizeSheetCell(stripRoleSuffix(g.submitter || '')),
+        sanitizeSheetCell(g.description || ''),
+        sanitizeSheetCell(g.timestamp || '')
       ]
     });
   }
@@ -970,7 +994,8 @@ export function buildUnifiedSheetsLedgerRows({
     if (dc !== 0) return dc;
     const sc = (a.store || '').localeCompare(b.store || '');
     if (sc !== 0) return sc;
-    return a.rank - b.rank;
+    if (a.rank !== b.rank) return a.rank - b.rank;
+    return (a.ts || '').localeCompare(b.ts || '');
   });
 
   return [header, ...entries.map((e) => e.row)];

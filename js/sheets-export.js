@@ -235,7 +235,7 @@ export async function syncSnapshotToGoogleSheets() {
 
       await ensureSheetTabExists(spreadsheetId, token, tabName);
       const safeTab = `'${tabName.replace(/'/g, "''")}'`;
-      await writeSheetRange(spreadsheetId, token, `${safeTab}!A:Q`, rows);
+      await writeSheetRange(spreadsheetId, token, `${safeTab}!A:S`, rows);
 
       showToast(
         pt

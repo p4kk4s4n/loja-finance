@@ -400,11 +400,15 @@ test('sanitizeSheetCell escapes leading formula characters and preserves numbers
   assert.equal(sanitizeSheetCell('Normal note'), 'Normal note');
 });
 
-test('buildUnifiedSheetsLedgerRows emits English ledger with zero double-counting', () => {
+test('buildUnifiedSheetsLedgerRows emits consolidated daily Sales + grouped Expense rows with zero double-counting', () => {
   const rows = buildUnifiedSheetsLedgerRows({
     submissions: [
-      { date: '2026-12-01', store: 'Porteira Velha', submitter: 'Ana (Employee)', entryType: 'Stone', amount: 620, notes: 'Terminal', timestamp: '2026-12-01T22:00Z' },
-      { date: '2026-12-01', store: 'Porteira Velha', submitter: 'Ana (Employee)', entryType: 'Cash In', amount: 280, notes: 'Cash', timestamp: '2026-12-01T22:01Z' },
+      { date: '2026-12-01', store: 'Porteira Velha', submitter: 'Ana (Employee)', entryType: 'Stone', amount: 420, notes: 'Morning', timestamp: '2026-12-01T14:00Z' },
+      { date: '2026-12-01', store: 'Porteira Velha', submitter: 'Ana (Employee)', entryType: 'PagBank', amount: 150, notes: 'Terminal 2', timestamp: '2026-12-01T18:00Z' },
+      { date: '2026-12-01', store: 'Porteira Velha', submitter: 'Ana (Employee)', entryType: 'PIX Direct', amount: 60, notes: '', timestamp: '2026-12-01T19:00Z' },
+      { date: '2026-12-01', store: 'Porteira Velha', submitter: 'Ana (Employee)', entryType: 'Fee', amount: 10, notes: '', timestamp: '2026-12-01T21:00Z' },
+      { date: '2026-12-01', store: 'Porteira Velha', submitter: 'Ana (Employee)', entryType: 'Cash In', amount: 300, notes: 'Cash', timestamp: '2026-12-01T22:01Z' },
+      { date: '2026-12-01', store: 'Porteira Velha', submitter: 'Ana (Employee)', entryType: 'Cash Out', amount: 20, notes: '', timestamp: '2026-12-01T22:02Z' },
       { date: '2026-12-02', store: 'Porteira Velha', submitter: 'Ana (Employee)', entryType: 'Stone', amount: 400, notes: 'Terminal', timestamp: '2026-12-02T22:00Z' }
     ],
     tallyDays: [
@@ -413,34 +417,56 @@ test('buildUnifiedSheetsLedgerRows emits English ledger with zero double-countin
       { storeId: 'SL Utilidades', date: '2026-12-02', total: 100, plates27Qty: 0, plates22Qty: 0, comidaTotal: 0, drinksTotal: 0, docesTotal: 0, otherTotal: 100 }
     ],
     expenses: [
-      { date: '2026-12-01', store: 'Porteira Velha', submitter: 'Boss (Admin)', category: 'Salaries', amount: 150, paymentMethod: 'PIX', employeeName: 'João', description: '=Payroll', timestamp: '2026-12-01T22:15Z' }
+      { groupId: 'rcpt-1', date: '2026-12-01', store: 'Porteira Velha', submitter: 'Boss (Admin)', category: 'Supplies', amount: 65, paymentMethod: 'Cash', description: 'Tomate', timestamp: '2026-12-01T15:00Z' },
+      { groupId: 'rcpt-1', date: '2026-12-01', store: 'Porteira Velha', submitter: 'Boss (Admin)', category: 'Supplies', amount: 35, paymentMethod: 'Cash', description: 'Cebola', timestamp: '2026-12-01T15:00Z' },
+      { groupId: 'sal-1', date: '2026-12-01', store: 'Porteira Velha', submitter: 'Boss (Admin)', category: 'Salaries', amount: 150, paymentMethod: 'PIX', employeeName: 'João', description: '=Payroll', timestamp: '2026-12-01T22:15Z' }
     ],
     storeFilter: 'Porteira Velha'
   });
 
-  // Header + 2 sales (Dec 1) + 1 expense (Dec 1) + 1 sale (Dec 2) + 1 Tally Surplus (Dec 2) = 6 rows
-  assert.equal(rows.length, 6);
+  // Header (19 cols A:S) + 1 Sale (Dec 1) + 2 Grouped Expenses (Dec 1) + 1 Merged Sale+Tally (Dec 2) = 5 rows
+  assert.equal(rows.length, 5);
+  assert.equal(rows[0].length, 19);
   assert.equal(rows[0][0], 'Date');
   assert.equal(rows[0][4], 'Signed Amount (R$)');
-  assert.equal(rows[0][6], 'R$27 Plates (Qty)');
+  assert.equal(rows[0][5], 'Machines / Digital (R$)');
+  assert.equal(rows[0][6], 'Cash Net (R$)');
+  assert.equal(rows[0][8], 'R$27 Plates (Qty)');
 
   const dataRows = rows.slice(1);
   const netProfitSum = dataRows.reduce((s, r) => s + Number(r[4] || 0), 0);
-  // Day 1 rev max(900,850)=900; Day 2 rev max(400,540)=540; Exp=150 -> Net = 1290
-  assert.equal(netProfitSum, 1290);
+  // Day 1 rev max(620+280=900, 850)=900; Day 2 rev max(400,540)=540; Exp=100+150=250 -> Net = 1190
+  assert.equal(netProfitSum, 1190);
 
-  // Day 1 first row holds daily breakdown including Remainder = 900 - 500 - 260 - 40 = 100
-  assert.equal(dataRows[0][5], 850);
-  assert.equal(dataRows[0][6], 12);
-  assert.equal(dataRows[0][11], 100);
-  // Second sale row of Day 1 keeps daily breakdown columns blank to prevent double-counting
+  // Day 1 single Sale row sums machines/PIX-fee = 420+150+60-10 = 620 and cash net = 300-20 = 280
+  assert.equal(dataRows[0][2], 'Sale');
+  assert.equal(dataRows[0][4], 900);
+  assert.equal(dataRows[0][5], 620);
+  assert.equal(dataRows[0][6], 280);
+  assert.equal(dataRows[0][7], 850);
+  assert.equal(dataRows[0][8], 12);
+  assert.equal(dataRows[0][13], 100); // Remainder = 900 - 500 - 260 - 40
+  assert.equal(dataRows[0][14], 'Digital + Cash');
+
+  // Day 1 grouped scanned receipt (65 + 35 = 100) collapses into 1 Expense row
+  assert.equal(dataRows[1][2], 'Expense');
+  assert.equal(dataRows[1][4], -100);
   assert.equal(dataRows[1][5], '');
-  // Expense row sanitizes leading '=' formula
-  assert.equal(dataRows[2][13], 'João');
-  assert.equal(dataRows[2][15], "'=Payroll");
-  // Day 2 adds Tally Surplus = 140
-  assert.equal(dataRows[4][2], 'Tally Surplus');
-  assert.equal(dataRows[4][4], 140);
+  assert.equal(dataRows[1][17], 'Tomate | Cebola');
+
+  // Day 1 salary row preserves employee and sanitizes leading '=' formula
+  assert.equal(dataRows[2][2], 'Expense');
+  assert.equal(dataRows[2][4], -150);
+  assert.equal(dataRows[2][15], 'João');
+  assert.equal(dataRows[2][17], "'=Payroll");
+
+  // Day 2 merges manual Sale (400) + Order Tally (540) into 1 single Sale row (no extra Tally Surplus row)
+  assert.equal(dataRows[3][2], 'Sale');
+  assert.equal(dataRows[3][4], 540);
+  assert.equal(dataRows[3][5], 400);
+  assert.equal(dataRows[3][6], 0);
+  assert.equal(dataRows[3][7], 540);
+  assert.match(dataRows[3][17], /\+140\.00/);
 });
 
 test('negative custom Misc discounts subtract accurately across orders, tally summaries, and Sheets', () => {
@@ -470,8 +496,8 @@ test('negative custom Misc discounts subtract accurately across orders, tally su
     storeFilter: 'Store 1'
   });
   // Food (27) + Remainder (-5) === Reported (22)
-  assert.equal(rows[1][8], 27);
-  assert.equal(rows[1][11], -5);
+  assert.equal(rows[1][10], 27);
+  assert.equal(rows[1][13], -5);
   assert.equal(rows[1][4], 22);
 });
 

@@ -144,7 +144,7 @@ async function syncToGoogleSheets(db) {
       }
 
       const safeTab = `'${tabName.replace(/'/g, "''")}'`;
-      const range = `${safeTab}!A:Q`;
+      const range = `${safeTab}!A:S`;
       await sheets.spreadsheets.values.clear({ spreadsheetId, range });
       await sheets.spreadsheets.values.update({
         spreadsheetId,
